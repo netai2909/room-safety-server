@@ -27,6 +27,13 @@ async function createApp(overrides = {}) {
   const sosRecorder = wsHub ? createSosRecorder({ db, wsHub, cfg, fetchFn: overrides.fetchFn }) : null;
   if (wsHub && sosRecorder) {
     wsHub.onDeviceAudio((deviceId, frame) => sosRecorder.pushAudioFrame(deviceId, frame));
+    wsHub.onControlMessage((msg) => {
+      if (msg?.type === 'sos_record') {
+        const devId = String(msg.device_id || cfg.defaultDeviceId).trim();
+        if (msg.action === 'stop') sosRecorder.stopRecording(devId).catch(() => {});
+        else sosRecorder.startRecording(devId, 'web_sos', cfg.sosRecordDurationSec);
+      }
+    });
   }
   const service = createPresenceService(db, wsHub, sosRecorder);
 

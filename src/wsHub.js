@@ -9,6 +9,7 @@ function createWsHub(server, sessionSecret, db) {
   const deviceSockets = new Map(); // deviceId -> ws
   const forcedDevices = new Set(); // deviceIds forced to stream (e.g. SOS recording)
   const audioFrameListeners = new Set();
+  const controlListeners = new Set();
 
   function isDeviceStreamingRequired(deviceId) {
     return audioSubscribers.size > 0 || forcedDevices.has(deviceId);
@@ -55,6 +56,11 @@ function createWsHub(server, sessionSecret, db) {
   function onDeviceAudio(listener) {
     audioFrameListeners.add(listener);
     return () => audioFrameListeners.delete(listener);
+  }
+
+  function onControlMessage(listener) {
+    controlListeners.add(listener);
+    return () => controlListeners.delete(listener);
   }
 
   server.on('upgrade', async (req, socket, head) => {
@@ -109,6 +115,10 @@ function createWsHub(server, sessionSecret, db) {
           if (want) audioSubscribers.add(ws);
           else audioSubscribers.delete(ws);
           syncDeviceAudioCommand();
+        } else {
+          for (const listener of controlListeners) {
+            try { listener(msg, ws); } catch {}
+          }
         }
       } catch {
         // Ignore malformed control payloads
@@ -177,7 +187,7 @@ function createWsHub(server, sessionSecret, db) {
     deviceWss.close();
   }
 
-  return { broadcast, getAudioStatus, setDeviceForceStream, onDeviceAudio, close };
+  return { broadcast, getAudioStatus, setDeviceForceStream, onDeviceAudio, onControlMessage, close };
 }
 
 module.exports = { createWsHub };

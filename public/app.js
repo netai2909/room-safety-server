@@ -986,11 +986,12 @@
     const ov = await api('/api/dashboard/overview');
     state.overview = ov;
     state.stateReceivedAtMs = Date.now();
-    if (ov.audio) {
+    const wsOpen = state.ws && state.ws.readyState === WebSocket.OPEN;
+    if (ov.audio && !wsOpen) {
       state.audio.deviceConnected = Boolean(ov.audio.device_connected);
       state.audio.streaming = Boolean(ov.audio.streaming);
     }
-    if (ov.sos_recording) {
+    if (ov.sos_recording && !wsOpen) {
       state.sosRecording = ov.sos_recording;
     }
     renderLiveState();
@@ -1074,6 +1075,10 @@
 
   $('sosRecordBtn')?.addEventListener('click', async () => {
     const action = state.sosRecording?.recording ? 'stop' : 'start';
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      state.ws.send(JSON.stringify({ type: 'sos_record', action }));
+      return;
+    }
     try {
       const res = await api('/api/dashboard/sos-record', {
         method: 'POST',
