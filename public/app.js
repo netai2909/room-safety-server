@@ -1,0 +1,1185 @@
+(() => {
+  const state = {
+    overview: null,
+    stateReceivedAtMs: Date.now(),
+    statsRange: 'daily',
+    ws: null,
+    pollTimer: null,
+    durationTimer: null,
+    zonesDraft: [],
+    audio: {
+      deviceConnected: false,
+      streaming: false,
+      wantListen: false,
+      muted: false,
+      filterEnabled: true,
+      gain: 1.0,
+      liveDbfs: null,
+      ctx: null,
+      procNode: null,
+      postLp: null,
+      gainNode: null,
+      analyser: null,
+      ring: new Float32Array(32768),
+      writeIdx: 0,
+      readPos: 0,
+      playingReady: false,
+      noiseFloor: 0.004,
+      gateEnv: 0.02,
+      lastSample: 0,
+      rafId: null
+    },
+    sosRecording: {
+      recording: false,
+      started_at: null,
+      duration_sec: 60
+    }
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function fmtDur(sec) {
+    const s = Math.max(0, Number(sec || 0) | 0);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m ${r}s`;
+    return `${r}s`;
+  }
+
+  function fmtTime(iso) {
+    if (!iso) return '--';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+
+  function fmtShortTime(iso) {
+    if (!iso) return '--';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+
+  function todayDateStr() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  async function api(url, opts = {}) {
+    const res = await fetch(url, {
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+      ...opts
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && url !== '/api/auth/login') {
+      showLogin();
+      throw new Error('Authentication required');
+    }
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  function showLogin() {
+    stopAudioFeed(false);
+    if (state.ws) { state.ws.close(); state.ws = null; }
+    if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+    if (state.durationTimer) { clearInterval(state.durationTimer); state.durationTimer = null; }
+    $('appView').classList.add('hidden');
+    $('loginView').classList.remove('hidden');
+  }
+
+  function showApp() {
+    $('loginView').classList.add('hidden');
+    $('appView').classList.remove('hidden');
+  }
+
+  function presenceDisplay(st) {
+    if (!st) return { text: 'UNKNOWN', cls: 'state-unknown', heroCls: 'hero-unknown', sub: '' };
+    if (st.presence_state === 'SENSOR_ERROR' || st.sensor_status === 'OFFLINE') {
+      return { text: 'UNKNOWN', cls: 'state-error', heroCls: 'hero-error', sub: 'Sensor offline — presence cannot be determined' };
+    }
+    if (st.presence_state === 'PRESENT') {
+      return { text: 'PRESENT', cls: 'state-present', heroCls: 'hero-present', sub: 'Confirmed occupancy in room' };
+    }
+    if (st.presence_state === 'TEMPORARILY_ABSENT') {
+      const stage = st.absence_stage || 'Temporarily absent';
+      return { text: stage.toUpperCase(), cls: 'state-temp', heroCls: 'hero-temp', sub: 'Detection interrupted — awaiting confirmation' };
+    }
+    if (st.presence_state === 'ABSENT') {
+      const stage = st.absence_stage && st.absence_stage !== 'None' ? st.absence_stage : 'Absent';
+      return { text: stage.toUpperCase(), cls: 'state-absent', heroCls: 'hero-absent', sub: 'Room currently unoccupied' };
+    }
+    return { text: 'UNKNOWN', cls: 'state-unknown', heroCls: 'hero-unknown', sub: 'Initializing presence engine' };
+  }
+
+  function zoneLabel(zoneId) {
+    if (!zoneId || zoneId === 'unknown' || zoneId === 'none') return 'Unassigned';
+    const found = (state.overview?.zones || []).find((z) => z.zone_id === zoneId);
+    if (found) return found.zone_name;
+    return String(zoneId).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+
+  function zoneIconSvg(icon) {
+    const icons = {
+      bed: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/></svg>',
+      sofa: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v3"/><path d="M2 11v5a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5a2 2 0 0 0-4 0v2H6v-2a2 2 0 0 0-4 0z"/><path d="M4 18v2"/><path d="M20 18v2"/></svg>',
+      chair: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 19v-3a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v3"/><path d="M6 14V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8"/><path d="M4 14h16"/></svg>',
+      door: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4h3a2 2 0 0 1 2 2v14"/><path d="M2 20h3"/><path d="M13 20h9"/><path d="M10 12v.01"/><path d="M13 4.562v16.157a1 1 0 0 1-1.242.97L5 20V5.562a2 2 0 0 1 1.515-1.94l4-1A2 2 0 0 1 13 4.561z"/></svg>',
+      desk: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v12"/><path d="M19 8v12"/><path d="M5 13h14"/></svg>',
+      zone: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>'
+    };
+    return icons[icon] || icons.zone;
+  }
+
+  function renderLiveDurations() {
+    const ov = state.overview;
+    if (!ov || !ov.state) return;
+    const st = ov.state;
+    const isUnknownZone = !st.current_zone || st.current_zone === 'unknown' || st.current_zone === 'none';
+    const elapsedSec = st.connectivity_status === 'ONLINE'
+      ? Math.max(0, Math.floor((Date.now() - state.stateReceivedAtMs) / 1000))
+      : 0;
+
+    $('zoneDurationVal').textContent = !isUnknownZone
+      ? fmtDur((st.current_zone_duration_sec || 0) + (st.presence_state === 'PRESENT' ? elapsedSec : 0))
+      : '--';
+    $('sessionDurationVal').textContent = st.presence_state === 'PRESENT' || st.presence_state === 'TEMPORARILY_ABSENT'
+      ? fmtDur((st.current_session_sec || 0) + elapsedSec)
+      : '0s';
+    $('absenceDurationVal').textContent = st.presence_state === 'ABSENT' || st.presence_state === 'TEMPORARILY_ABSENT'
+      ? fmtDur((st.current_absence_sec || 0) + elapsedSec)
+      : '0s';
+    renderSosRecordingUi();
+  }
+
+  function renderSosRecordingUi() {
+    const btn = $('sosRecordBtn');
+    const txt = $('sosRecStatusText');
+    if (!btn || !txt) return;
+    const rec = state.sosRecording;
+    const bar = btn.closest('.sos-rec-bar');
+    if (rec && rec.recording) {
+      const elapsed = rec.started_at ? Math.max(0, Math.floor((Date.now() - Date.parse(rec.started_at)) / 1000)) : 0;
+      const rem = Math.max(0, (rec.duration_sec || 60) - elapsed);
+      btn.textContent = `Stop (${rem}s)`;
+      txt.textContent = `Recording clean SOS audio (${rem}s left) → DB & Telegram...`;
+      if (bar) bar.classList.add('is-recording');
+    } else {
+      btn.textContent = 'SOS Record (1 min)';
+      btn.disabled = !state.audio.deviceConnected;
+      txt.textContent = state.audio.deviceConnected
+        ? 'Auto-records 60s noise-filtered WAV on SOS → saves to DB & Telegram'
+        : 'Connect device mic to enable 60s SOS audio recording';
+      if (bar) bar.classList.remove('is-recording');
+    }
+  }
+
+  function renderAudioUi() {
+    const a = state.audio;
+    const pill = $('audioStatusPill');
+    const toggleBtn = $('audioToggleBtn');
+    const muteBtn = $('audioMuteBtn');
+    const dbEl = $('audioLiveDb');
+    const idleHint = $('audioIdleHint');
+
+    if (a.wantListen && a.deviceConnected) {
+      pill.textContent = a.streaming ? 'Streaming 16 kHz' : 'Starting...';
+      pill.className = `pill pill-sm ${a.streaming ? 'pill-ok' : 'pill-warn'}`;
+      toggleBtn.textContent = 'Stop Audio';
+      toggleBtn.className = 'btn btn-danger audio-big-btn';
+      muteBtn.disabled = false;
+      if (idleHint) idleHint.classList.add('hidden');
+    } else if (a.deviceConnected) {
+      pill.textContent = 'Ready (Standby)';
+      pill.className = 'pill pill-sm pill-subtle';
+      toggleBtn.textContent = 'Listen Live';
+      toggleBtn.className = 'btn btn-primary audio-big-btn';
+      muteBtn.disabled = true;
+      if (idleHint) idleHint.classList.remove('hidden');
+    } else {
+      pill.textContent = 'Mic Offline';
+      pill.className = 'pill pill-sm pill-neutral';
+      toggleBtn.textContent = a.wantListen ? 'Stop Waiting' : 'Listen Live';
+      toggleBtn.className = `btn ${a.wantListen ? 'btn-danger' : 'btn-primary'} audio-big-btn`;
+      muteBtn.disabled = true;
+      if (idleHint) idleHint.classList.toggle('hidden', a.wantListen);
+    }
+
+    muteBtn.textContent = a.muted ? 'Unmute' : 'Mute';
+    const filterBtn = $('audioFilterBtn');
+    const filterHint = $('audioFilterHint');
+    if (filterBtn) {
+      filterBtn.textContent = a.filterEnabled ? 'Filter: ON' : 'Filter: OFF';
+      filterBtn.className = `btn btn-filter audio-big-btn ${a.filterEnabled ? 'active' : ''}`;
+    }
+    if (filterHint) {
+      filterHint.textContent = a.filterEnabled
+        ? '260 Hz–3.3 kHz voice bandpass + adaptive noise gate active.'
+        : 'Raw mode: filter bypassed (unfiltered 16 kHz mic audio).';
+    }
+    dbEl.textContent = (a.wantListen && a.liveDbfs !== null) ? `${a.liveDbfs.toFixed(0)} dBFS` : '-- dBFS';
+  }
+
+  function renderLiveState() {
+    const ov = state.overview;
+    if (!ov || !ov.state) return;
+    const st = ov.state;
+
+    const rawName = (ov.device.name || 'Monitored Room').replace(/\s*\([^)]*ESP32[^)]*\)/i, '').trim();
+    $('deviceSubtitle').textContent = rawName || 'Monitored Room';
+
+    // Connectivity pill (clean single-line)
+    const espOnline = st.connectivity_status === 'ONLINE';
+    $('espPill').textContent = espOnline ? 'Online' : 'Offline';
+    const espWrap = $('espPillWrap');
+    if (espWrap) {
+      espWrap.className = `conn-pill ${espOnline ? 'is-online' : 'is-offline'}`;
+      espWrap.title = `Device: ${ov.device.device_id} (${st.connectivity_status})`;
+    }
+
+    const senOk = st.sensor_status === 'ONLINE';
+    $('sensorPill').textContent = senOk ? 'Online' : (st.sensor_status === 'OFFLINE' ? 'Offline' : String(st.sensor_status || '--'));
+    $('sensorPill').style.color = senOk ? 'var(--ok-light)' : (st.sensor_status === 'OFFLINE' ? 'var(--danger-light)' : 'var(--warn-light)');
+
+    $('sosBanner').classList.toggle('hidden', !st.sos_active);
+    const lastEl = $('lastUpdateText');
+    if (lastEl) lastEl.textContent = `Updated: ${fmtTime(st.last_seen_at || st.updated_at)}`;
+
+    const disp = presenceDisplay(st);
+    const heroCard = $('heroCard');
+    if (heroCard) heroCard.className = `hero-card ${disp.heroCls}`;
+    const badge = $('presenceBadge');
+    badge.textContent = disp.text;
+    badge.className = `presence-state ${disp.cls}`;
+    $('absenceStageText').textContent = disp.sub;
+
+    const isUnknownZone = !st.current_zone || st.current_zone === 'unknown' || st.current_zone === 'none';
+    $('currentZoneText').textContent = isUnknownZone ? 'Unassigned' : (st.current_zone_name || zoneLabel(st.current_zone));
+    const distStr = st.distance_valid ? `~${st.last_distance_cm} cm` : '--';
+    $('distanceText').textContent = distStr;
+    const settingsDistEl = $('settingsLiveDist');
+    if (settingsDistEl) {
+      settingsDistEl.textContent = st.distance_valid
+        ? `~${st.last_distance_cm} cm (${Number(st.last_distance_m).toFixed(2)} m)`
+        : 'Unavailable';
+    }
+
+    renderLiveDurations();
+    $('confidenceVal').textContent = st.distance_valid ? `${st.confidence}%` : '--';
+
+    $('tempVal').textContent = st.bmp_available ? `${Number(st.temperature_c).toFixed(1)} °C` : 'N/A';
+    $('humidityVal').textContent = st.bmp_available
+      ? (st.humidity_available ? `${Number(st.humidity_pct).toFixed(1)} %` : 'N/A')
+      : 'N/A';
+    $('ramQueueVal').textContent = `${st.ram_queue_pending} pending`;
+    renderAudioUi();
+
+    // Live radial distance meter scaled smartly to configured zones + headroom
+    const zones = ov.zones || [];
+    const maxZone = Math.max(200, ...zones.filter((z) => z.enabled).map((z) => Number(z.maximum_distance_cm) || 0));
+    const maxRange = Math.min(1200, Math.ceil((maxZone + 50) / 50) * 50);
+    $('liveRadarMidLabel').textContent = `${Math.round(maxRange / 2)} cm`;
+    $('liveRadarMaxLabel').textContent = `${maxRange} cm`;
+    const bar = $('liveRadarBar');
+    const marker = $('liveRadarMarker');
+    const legend = $('liveRadarLegend');
+    bar.querySelectorAll('.live-radar-seg').forEach((el) => el.remove());
+    if (legend) legend.innerHTML = '';
+
+    for (const z of zones) {
+      if (!z.enabled) continue;
+      const min = Math.max(0, Number(z.minimum_distance_cm) || 0);
+      const max = Math.max(min, Number(z.maximum_distance_cm) || 0);
+      const seg = document.createElement('div');
+      seg.className = 'live-radar-seg';
+      seg.style.left = `${(min / maxRange) * 100}%`;
+      seg.style.width = `${Math.max(1, ((max - min) / maxRange) * 100)}%`;
+      seg.style.background = z.color || '#6366f1';
+      seg.title = `${z.zone_name}: ${min}–${max} cm`;
+      bar.insertBefore(seg, marker);
+
+      if (legend) {
+        const chip = document.createElement('span');
+        chip.className = 'legend-chip';
+        chip.innerHTML = `<span class="legend-dot" style="background:${escapeHtml(z.color || '#6366f1')}"></span>${escapeHtml(z.zone_name)}`;
+        legend.appendChild(chip);
+      }
+    }
+    if (st.distance_valid && (st.presence_state === 'PRESENT' || st.presence_state === 'TEMPORARILY_ABSENT')) {
+      const pct = Math.min(99, Math.max(1, (Number(st.last_distance_cm) / maxRange) * 100));
+      marker.style.left = `${pct.toFixed(1)}%`;
+      marker.classList.remove('hidden');
+      $('liveRadarDistLabel').textContent = `Target: ~${st.last_distance_cm} cm`;
+    } else {
+      marker.classList.add('hidden');
+      $('liveRadarDistLabel').textContent = 'Target: --';
+    }
+
+    // Zone visualization stack
+    const zoneMap = $('zoneMap');
+    const zoneStatsMap = new Map((ov.todayStats?.zones || []).map((z) => [z.zone_id, z]));
+    zoneMap.innerHTML = '';
+
+    for (const z of zones) {
+      const active = z.enabled && st.presence_state === 'PRESENT' && st.current_zone === z.zone_id;
+      const zStat = zoneStatsMap.get(z.zone_id);
+      const div = document.createElement('div');
+      div.className = `zone-slot ${active ? 'active' : ''} ${z.enabled ? '' : 'disabled'}`;
+      div.style.setProperty('--zone-color', z.color || '#6366f1');
+      div.innerHTML = `
+        <div class="zone-slot-left">
+          <div class="zone-slot-icon">${zoneIconSvg(z.icon)}</div>
+          <div>
+            <div class="zone-slot-name">${escapeHtml(z.zone_name)}</div>
+            <div class="zone-slot-range">${z.minimum_distance_cm}–${z.maximum_distance_cm} cm · Today ${fmtDur(zStat ? zStat.total_duration_sec : 0)}</div>
+          </div>
+        </div>
+        <span class="zone-slot-badge">${!z.enabled ? 'OFF' : active ? 'PRESENT' : 'EMPTY'}</span>
+      `;
+      zoneMap.appendChild(div);
+    }
+
+    if (st.presence_state === 'PRESENT' && isUnknownZone) {
+      const unk = document.createElement('div');
+      unk.className = 'zone-slot active';
+      unk.style.setProperty('--zone-color', '#818cf8');
+      unk.innerHTML = `
+        <div class="zone-slot-left">
+          <div class="zone-slot-icon">${zoneIconSvg('zone')}</div>
+          <div>
+            <div class="zone-slot-name">Unassigned / Transitioning</div>
+            <div class="zone-slot-range">Distance outside configured zone ranges</div>
+          </div>
+        </div>
+        <span class="zone-slot-badge">ACTIVE</span>
+      `;
+      zoneMap.appendChild(unk);
+    }
+  }
+
+  function describeEvent(ev) {
+    const cur = zoneLabel(ev.current_zone);
+    const prev = zoneLabel(ev.previous_zone);
+    const map = {
+      person_entered: { text: 'Entered room', dot: 'ev-dot-ok' },
+      presence_detected: { text: 'Presence confirmed', dot: 'ev-dot-ok' },
+      presence_lost: { text: 'Detection interrupted', dot: 'ev-dot-warn' },
+      temporary_absence_started: { text: 'Temporary absence started', dot: 'ev-dot-warn' },
+      person_left: { text: 'Left room', dot: 'ev-dot-muted' },
+      person_returned: { text: 'Returned to room', dot: 'ev-dot-ok' },
+      zone_entered: { text: `Entered ${cur}`, dot: 'ev-dot-accent' },
+      zone_changed: { text: `Moved: ${prev} → ${cur}`, dot: 'ev-dot-accent' },
+      zone_exited: { text: `Exited ${prev}`, dot: 'ev-dot-muted' },
+      absence_duration_updated: { text: `Away (${fmtDur(ev.duration_sec)})`, dot: 'ev-dot-muted' },
+      sensor_online: { text: 'Radar sensor online', dot: 'ev-dot-ok' },
+      sensor_offline: { text: 'Radar sensor offline', dot: 'ev-dot-bad' },
+      sensor_error: { text: 'Radar sensor fault', dot: 'ev-dot-bad' },
+      device_online: { text: 'Device connected', dot: 'ev-dot-ok' },
+      device_offline: { text: 'Device offline', dot: 'ev-dot-bad' }
+    };
+    return map[ev.event_type] || { text: ev.event_type, dot: 'ev-dot-muted' };
+  }
+
+  function renderTimeline(events) {
+    const ul = $('timelineList');
+    ul.innerHTML = '';
+    if (!events || events.length === 0) {
+      ul.innerHTML = '<li class="timeline-item"><span class="muted">No activity events match this filter.</span></li>';
+      return;
+    }
+    for (const ev of events) {
+      const li = document.createElement('li');
+      li.className = 'timeline-item';
+      const desc = describeEvent(ev);
+      const distInfo = ev.distance_valid ? `~${ev.distance_cm} cm` : '';
+      const durInfo = ev.duration_sec > 0 ? (distInfo ? ` · ${fmtDur(ev.duration_sec)}` : fmtDur(ev.duration_sec)) : '';
+      li.innerHTML = `
+        <span class="ev-dot ${desc.dot}"></span>
+        <span class="timeline-time">${fmtShortTime(ev.server_received_at)}</span>
+        <span class="timeline-main"><strong>${escapeHtml(desc.text)}</strong></span>
+        <span class="timeline-meta">${escapeHtml(distInfo + durInfo)}</span>
+      `;
+      ul.appendChild(li);
+    }
+  }
+
+  async function refreshEvents() {
+    const date = $('eventDateFilter').value;
+    const type = $('eventTypeFilter').value;
+    const qs = new URLSearchParams({ type, limit: '80' });
+    if (date) qs.set('date', date);
+    const data = await api(`/api/dashboard/events?${qs.toString()}`);
+    renderTimeline(data.events);
+  }
+
+  async function refreshSosRecordings() {
+    const box = $('sosRecordingsList');
+    if (!box) return;
+    try {
+      const data = await api('/api/dashboard/sos-recordings?limit=15');
+      const list = data.recordings || [];
+      if (list.length === 0) {
+        box.innerHTML = '<div class="muted small">No SOS audio recordings saved yet.</div>';
+        return;
+      }
+      box.innerHTML = list.map((r) => {
+        const tgBadge = r.telegram_sent
+          ? '<span class="pill pill-ok pill-sm">Sent to Telegram</span>'
+          : `<span class="pill pill-warn pill-sm" title="${escapeHtml(r.telegram_error || '')}">Saved in DB</span>`;
+        const src = r.trigger_source === 'device_sos' ? 'Device SOS' : 'Web SOS';
+        const kb = Math.max(1, Math.round((r.byte_size || 0) / 1024));
+        return `
+          <div class="sos-rec-item">
+            <div class="sos-rec-top">
+              <div>
+                <strong>${escapeHtml(src)} · ${r.duration_sec}s</strong>
+                <span class="muted small"> · ${fmtTime(r.started_at)} · ${kb} KB (Noise-Filtered)</span>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center">
+                ${tgBadge}
+                <a class="btn btn-ghost btn-sm" href="/api/dashboard/sos-recordings/${r.id}/audio" download="sos-${r.id}.wav">WAV</a>
+              </div>
+            </div>
+            <audio class="sos-rec-audio" controls preload="none" src="/api/dashboard/sos-recordings/${r.id}/audio"></audio>
+          </div>
+        `;
+      }).join('');
+    } catch {
+      box.innerHTML = '<div class="muted small">Unable to load SOS recordings.</div>';
+    }
+  }
+
+  function renderActivitySvg(buckets) {
+    const box = $('activityChart');
+    if (!buckets || buckets.length === 0) {
+      box.innerHTML = '<p class="muted small">No data for this window.</p>';
+      return;
+    }
+    const rawMax = Math.max(10, ...buckets.map((b) => b.room_minutes));
+    const maxMin = Math.ceil(rawMax / 10) * 10;
+    const midMin = Math.round(maxMin / 2);
+    const w = 680;
+    const h = 196;
+    const padL = 38;
+    const padT = 16;
+    const padB = 28;
+    const plotW = w - padL - 12;
+    const plotH = h - padT - padB;
+    const stepW = plotW / buckets.length;
+    const barW = Math.min(44, Math.max(10, Math.floor(stepW) - 6));
+
+    let bars = '';
+    buckets.forEach((b, i) => {
+      const x = padL + i * stepW + (stepW - barW) / 2;
+      const bh = Math.round((b.room_minutes / maxMin) * plotH);
+      const y = padT + (plotH - bh);
+      const showLabel = buckets.length <= 7 || i % 3 === 0;
+      bars += `<rect x="${x.toFixed(1)}" y="${y}" width="${barW}" height="${bh}" rx="4" fill="url(#barGrad)" opacity="0.92">
+        <title>${b.label}: ${b.room_minutes} min (${b.events} events)</title>
+      </rect>`;
+      if (showLabel) {
+        bars += `<text x="${(x + barW / 2).toFixed(1)}" y="${h - 7}" text-anchor="middle" fill="#64748b" font-size="11">${b.label}</text>`;
+      }
+    });
+
+    box.innerHTML = `
+      <svg viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="Room activity chart">
+        <defs>
+          <linearGradient id="barGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#4f46e5"/>
+            <stop offset="100%" stop-color="#059669"/>
+          </linearGradient>
+        </defs>
+        <line x1="${padL}" y1="${padT}" x2="${w - 10}" y2="${padT}" stroke="rgba(15,23,42,0.08)" stroke-dasharray="3 3" />
+        <line x1="${padL}" y1="${padT + plotH / 2}" x2="${w - 10}" y2="${padT + plotH / 2}" stroke="rgba(15,23,42,0.08)" stroke-dasharray="3 3" />
+        <line x1="${padL}" y1="${padT + plotH}" x2="${w - 10}" y2="${padT + plotH}" stroke="rgba(15,23,42,0.18)" />
+        <text x="${padL - 6}" y="${padT + 4}" text-anchor="end" fill="#64748b" font-size="11">${maxMin}m</text>
+        <text x="${padL - 6}" y="${padT + plotH / 2 + 4}" text-anchor="end" fill="#64748b" font-size="11">${midMin}m</text>
+        <text x="${padL - 6}" y="${padT + plotH + 3}" text-anchor="end" fill="#64748b" font-size="11">0</text>
+        ${bars}
+      </svg>
+    `;
+  }
+
+  async function refreshStats() {
+    const date = $('statsDateInput').value || todayDateStr();
+    const range = state.statsRange;
+    const [stats, sessData] = await Promise.all([
+      api(`/api/dashboard/stats?range=${range}&date=${encodeURIComponent(date)}`),
+      api(`/api/dashboard/sessions?date=${encodeURIComponent(date)}&limit=30`)
+    ]);
+
+    $('kpiRoomTime').textContent = fmtDur(stats.total_room_time_sec);
+    $('kpiVisits').textContent = String(stats.visit_count);
+    $('kpiExits').textContent = String(stats.exit_count);
+    $('kpiAvgSession').textContent = fmtDur(stats.avg_session_sec);
+    $('kpiTotalAbsence').textContent = fmtDur(stats.total_absence_sec);
+    $('kpiLongestAbsence').textContent = fmtDur(stats.longest_absence_sec);
+    $('timelineChartTitle').textContent = range === 'weekly' ? 'Daily Room Activity (7 Days)' : 'Hourly Room Activity';
+
+    renderActivitySvg(stats.timeline_buckets);
+
+    const totalZoneSec = Math.max(1, stats.zones.reduce((acc, z) => acc + Number(z.total_duration_sec || 0), 0));
+    const barsEl = $('zoneBars');
+    barsEl.innerHTML = '';
+    for (const z of stats.zones) {
+      const pct = Math.min(100, Math.round((z.total_duration_sec / totalZoneSec) * 100));
+      const row = document.createElement('div');
+      row.className = 'zbar-row';
+      row.innerHTML = `
+        <div class="zbar-top">
+          <span class="zbar-name"><span class="legend-dot" style="background:${escapeHtml(z.color)}"></span>${escapeHtml(z.zone_name)}</span>
+          <span class="muted">${fmtDur(z.total_duration_sec)} · ${pct}% (${z.visit_count})</span>
+        </div>
+        <div class="zbar-track">
+          <div class="zbar-fill" style="width:${pct}%;background:${escapeHtml(z.color)}"></div>
+        </div>
+      `;
+      barsEl.appendChild(row);
+    }
+
+    const zTable = $('zoneStatsTable');
+    zTable.innerHTML = stats.zones.map((z) => `
+      <tr>
+        <td><span class="zbar-name"><span class="legend-dot" style="background:${escapeHtml(z.color)}"></span>${escapeHtml(z.zone_name)}</span></td>
+        <td class="num">${fmtDur(z.total_duration_sec)}</td>
+        <td class="num">${z.visit_count}</td>
+        <td class="num">${fmtDur(z.avg_duration_sec)}</td>
+        <td class="num">${fmtDur(z.longest_visit_sec)}</td>
+        <td class="num">${z.last_visit_at ? fmtShortTime(z.last_visit_at) : '--'}</td>
+      </tr>
+    `).join('');
+
+    const sTable = $('sessionsTable');
+    const sessions = sessData.sessions || [];
+    sTable.innerHTML = sessions.length
+      ? sessions.map((s) => `
+          <tr>
+            <td>${fmtShortTime(s.entry_time)}</td>
+            <td>${s.exit_time ? fmtShortTime(s.exit_time) : '<span class="pill pill-ok pill-sm">Active</span>'}</td>
+            <td class="num">${s.exit_time ? fmtDur(s.duration_seconds) : 'Live'}</td>
+            <td>${escapeHtml(zoneLabel(s.initial_zone))} (${s.initial_distance_cm} cm)</td>
+            <td>${escapeHtml(zoneLabel(s.last_zone))}</td>
+          </tr>
+        `).join('')
+      : '<tr><td colspan="5" class="muted">No room sessions recorded for this date.</td></tr>';
+  }
+
+  function renderConfigEditor() {
+    const ov = state.overview;
+    if (!ov) return;
+    state.zonesDraft = (ov.zones || []).map((z) => ({ ...z }));
+    renderZoneEditorRows();
+
+    const tr = ov.tracking;
+    if (tr) {
+      $('setPresenceConf').value = tr.presence_confirmation_seconds;
+      $('setAbsenceConf').value = tr.absence_confirmation_seconds;
+      $('setTempStage').value = tr.temp_absence_stage_seconds;
+      $('setAwayStage').value = tr.possibly_away_stage_seconds;
+      $('setZoneConf').value = tr.zone_confirmation_seconds;
+      $('setHysteresis').value = tr.zone_hysteresis_cm;
+      $('setStatusInterval').value = tr.status_update_interval_seconds;
+    }
+    $('configVersionBadge').textContent = `Config v${ov.device.config_version}`;
+  }
+
+  function renderZoneRuler() {
+    const ruler = $('zoneRuler');
+    ruler.innerHTML = '';
+    const maxZone = Math.max(200, ...state.zonesDraft.filter((z) => z.enabled).map((z) => Number(z.maximum_distance_cm) || 0));
+    const maxRange = Math.min(1200, Math.ceil((maxZone + 50) / 50) * 50);
+    if ($('rulerMidTick')) $('rulerMidTick').textContent = `${Math.round(maxRange / 2)} cm`;
+    if ($('rulerMaxTick')) $('rulerMaxTick').textContent = `${maxRange} cm`;
+    for (const z of state.zonesDraft) {
+      if (!z.enabled) continue;
+      const min = Math.max(0, Number(z.minimum_distance_cm) || 0);
+      const max = Math.max(min, Number(z.maximum_distance_cm) || 0);
+      const leftPct = (min / maxRange) * 100;
+      const widthPct = ((max - min) / maxRange) * 100;
+      const seg = document.createElement('div');
+      seg.className = 'ruler-seg';
+      seg.style.left = `${leftPct}%`;
+      seg.style.width = `${Math.max(1, widthPct)}%`;
+      seg.style.background = z.color || '#6366f1';
+      seg.title = `${z.zone_name}: ${min}–${max} cm`;
+      seg.textContent = widthPct > 10 ? z.zone_name : '';
+      ruler.appendChild(seg);
+    }
+  }
+
+  function renderZoneEditorRows() {
+    const list = $('zoneConfigList');
+    list.innerHTML = '';
+    state.zonesDraft.forEach((z, idx) => {
+      const row = document.createElement('div');
+      row.className = 'zone-edit-card';
+      row.innerHTML = `
+        <div class="zone-edit-top">
+          <label class="zfield">
+            <span>Name</span>
+            <input data-k="zone_name" data-i="${idx}" type="text" placeholder="Zone Name" value="${escapeHtml(z.zone_name)}">
+          </label>
+          <label class="zfield">
+            <span>ID</span>
+            <input data-k="zone_id" data-i="${idx}" type="text" placeholder="id" value="${escapeHtml(z.zone_id)}">
+          </label>
+          <label class="zfield">
+            <span>Color</span>
+            <input data-k="color" data-i="${idx}" type="color" value="${escapeHtml(z.color || '#6366f1')}">
+          </label>
+          <label class="zone-toggle">
+            <input data-k="enabled" data-i="${idx}" type="checkbox" ${z.enabled ? 'checked' : ''}> Active
+          </label>
+          <button data-del="${idx}" class="btn btn-danger btn-sm" type="button" title="Remove zone">Remove</button>
+        </div>
+        <div class="zone-edit-bottom">
+          <label class="zfield">
+            <span>Min (cm)</span>
+            <input data-k="minimum_distance_cm" data-i="${idx}" type="number" min="0" max="1200" value="${z.minimum_distance_cm}">
+          </label>
+          <label class="zfield">
+            <span>Max (cm)</span>
+            <input data-k="maximum_distance_cm" data-i="${idx}" type="number" min="1" max="1200" value="${z.maximum_distance_cm}">
+          </label>
+          <label class="zfield">
+            <span>Icon</span>
+            <select data-k="icon" data-i="${idx}">
+              ${['bed', 'sofa', 'chair', 'door', 'desk', 'zone'].map((ic) => `<option value="${ic}" ${z.icon === ic ? 'selected' : ''}>${ic}</option>`).join('')}
+            </select>
+          </label>
+        </div>
+      `;
+      list.appendChild(row);
+    });
+
+    list.querySelectorAll('input, select').forEach((el) => {
+      el.addEventListener('change', (e) => {
+        const i = Number(e.target.dataset.i);
+        const k = e.target.dataset.k;
+        if (k === 'enabled') state.zonesDraft[i][k] = e.target.checked;
+        else if (k === 'minimum_distance_cm' || k === 'maximum_distance_cm') state.zonesDraft[i][k] = Number(e.target.value);
+        else state.zonesDraft[i][k] = e.target.value;
+        renderZoneRuler();
+      });
+    });
+
+    list.querySelectorAll('[data-del]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        const i = Number(e.target.dataset.del);
+        if (state.zonesDraft.length <= 1) return;
+        state.zonesDraft.splice(i, 1);
+        renderZoneEditorRows();
+      });
+    });
+
+    renderZoneRuler();
+  }
+
+  function showStatusMsg(elId, text, ok) {
+    const el = $(elId);
+    el.textContent = text;
+    el.className = `status-msg ${ok ? 'ok' : 'err'}`;
+    el.classList.remove('hidden');
+  }
+
+  function makeBiquad(type, freq, fs, q = 0.7071) {
+    const w0 = (2 * Math.PI * freq) / fs;
+    const cosW = Math.cos(w0);
+    const alpha = Math.sin(w0) / (2 * q);
+    let b0, b1, b2;
+    if (type === 'highpass') {
+      b0 = (1 + cosW) / 2; b1 = -(1 + cosW); b2 = (1 + cosW) / 2;
+    } else {
+      b0 = (1 - cosW) / 2; b1 = 1 - cosW; b2 = (1 - cosW) / 2;
+    }
+    const a0 = 1 + alpha;
+    return {
+      b0: b0 / a0, b1: b1 / a0, b2: b2 / a0,
+      a1: (-2 * cosW) / a0, a2: (1 - alpha) / a0,
+      x1: 0, x2: 0, y1: 0, y2: 0
+    };
+  }
+
+  function stepBiquad(f, x) {
+    const y = f.b0 * x + f.b1 * f.x1 + f.b2 * f.x2 - f.a1 * f.y1 - f.a2 * f.y2;
+    f.x2 = f.x1; f.x1 = x; f.y2 = f.y1; f.y1 = y;
+    return y;
+  }
+
+  function applyAudioFilterRouting() {
+    const a = state.audio;
+    if (!a.ctx || !a.procNode || !a.gainNode || !a.postLp) return;
+    try { a.procNode.disconnect(); } catch {}
+    if (a.filterEnabled) {
+      a.procNode.connect(a.postLp);
+    } else {
+      a.procNode.connect(a.gainNode);
+    }
+  }
+
+  function ensureAudioContext() {
+    const a = state.audio;
+    if (!a.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      a.ctx = new AudioCtx({ sampleRate: 16000 });
+      a.gainNode = a.ctx.createGain();
+      a.analyser = a.ctx.createAnalyser();
+      a.analyser.fftSize = 512;
+      a.gainNode.gain.value = a.muted ? 0 : a.gain;
+      a.gainNode.connect(a.analyser);
+      a.analyser.connect(a.ctx.destination);
+
+      // Gentle 3.4 kHz post-LPF smooths any gate transitions without compressor makeup-gain hiss
+      const postLp = a.ctx.createBiquadFilter();
+      postLp.type = 'lowpass';
+      postLp.frequency.value = 3400;
+      postLp.Q.value = 0.707;
+      postLp.connect(a.gainNode);
+      a.postLp = postLp;
+
+      // In-processor 24 dB/oct bandpass (260 Hz - 3.3 kHz) runs BEFORE the adaptive noise gate
+      const fs = a.ctx.sampleRate;
+      const hp1 = makeBiquad('highpass', 260, fs);
+      const hp2 = makeBiquad('highpass', 260, fs);
+      const lp1 = makeBiquad('lowpass', 3300, fs);
+      const lp2 = makeBiquad('lowpass', 3300, fs);
+
+      // Continuous gapless ring-buffer audio processor (works on HTTP LAN & localhost)
+      const proc = a.ctx.createScriptProcessor(1024, 0, 1);
+      const mask = a.ring.length - 1;
+      proc.onaudioprocess = (ev) => {
+        const out = ev.outputBuffer.getChannelData(0);
+        if (!a.wantListen) {
+          out.fill(0);
+          return;
+        }
+        const avail = a.writeIdx - a.readPos;
+        if (!a.playingReady) {
+          if (avail < 1280) {
+            out.fill(0);
+            return;
+          }
+          a.playingReady = true;
+        }
+        if (avail > 5600) {
+          a.readPos = a.writeIdx - 1280;
+        }
+        const step = 16000 / a.ctx.sampleRate;
+        if ((a.writeIdx - a.readPos) < out.length * step + 2) {
+          a.playingReady = false;
+          for (let i = 0; i < out.length; i++) {
+            a.lastSample *= 0.92;
+            out[i] = a.lastSample;
+          }
+          return;
+        }
+
+        let sumSq = 0;
+        for (let i = 0; i < out.length; i++) {
+          const idx0 = Math.floor(a.readPos);
+          const frac = a.readPos - idx0;
+          const s0 = a.ring[idx0 & mask];
+          const s1 = a.ring[(idx0 + 1) & mask];
+          let s = s0 + frac * (s1 - s0);
+          if (a.filterEnabled) {
+            s = stepBiquad(hp1, s);
+            s = stepBiquad(hp2, s);
+            s = stepBiquad(lp1, s);
+            s = stepBiquad(lp2, s);
+          }
+          out[i] = s;
+          sumSq += s * s;
+          a.readPos += step;
+        }
+
+        if (a.filterEnabled) {
+          const rms = Math.sqrt(sumSq / out.length);
+          if (rms < a.noiseFloor) a.noiseFloor = 0.86 * a.noiseFloor + 0.14 * rms;
+          else a.noiseFloor = 0.997 * a.noiseFloor + 0.003 * rms;
+          a.noiseFloor = Math.min(0.03, Math.max(0.0015, a.noiseFloor));
+
+          const gateThresh = Math.max(0.009, a.noiseFloor * 2.3);
+          const targetGate = (rms >= gateThresh) ? 1.0 : 0.02;
+          for (let i = 0; i < out.length; i++) {
+            const coef = (targetGate > a.gateEnv) ? 0.02 : 0.003;
+            a.gateEnv += coef * (targetGate - a.gateEnv);
+            out[i] *= a.gateEnv;
+          }
+        } else {
+          a.gateEnv = 1.0;
+        }
+        a.lastSample = out[out.length - 1];
+      };
+      a.procNode = proc;
+      applyAudioFilterRouting();
+    }
+    if (a.ctx.state === 'suspended') {
+      a.ctx.resume().catch(() => {});
+    }
+  }
+
+  function drawAudioCanvas() {
+    const canvas = $('audioCanvas');
+    if (!canvas) return;
+    const ctx2d = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx2d.clearRect(0, 0, w, h);
+
+    ctx2d.strokeStyle = 'rgba(15, 23, 42, 0.14)';
+    ctx2d.lineWidth = 1;
+    ctx2d.beginPath();
+    ctx2d.moveTo(0, h / 2);
+    ctx2d.lineTo(w, h / 2);
+    ctx2d.stroke();
+
+    const a = state.audio;
+    if (a.wantListen && a.analyser) {
+      const data = new Uint8Array(a.analyser.fftSize);
+      a.analyser.getByteTimeDomainData(data);
+      ctx2d.strokeStyle = a.filterEnabled ? '#059669' : '#4f46e5';
+      ctx2d.lineWidth = 2;
+      ctx2d.beginPath();
+      const step = w / data.length;
+      for (let i = 0; i < data.length; i++) {
+        const v = (data[i] - 128) / 128.0;
+        const y = h / 2 + v * (h * 0.42);
+        if (i === 0) ctx2d.moveTo(0, y);
+        else ctx2d.lineTo(i * step, y);
+      }
+      ctx2d.stroke();
+      a.rafId = requestAnimationFrame(drawAudioCanvas);
+    } else {
+      a.rafId = null;
+    }
+  }
+
+  function pushPcm16Frame(arrayBuf) {
+    const a = state.audio;
+    if (!a.wantListen || !a.ctx || arrayBuf.byteLength < 2) return;
+    const samples = new Int16Array(arrayBuf);
+    const mask = a.ring.length - 1;
+    let sumSq = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const f = samples[i] / 32768.0;
+      a.ring[a.writeIdx & mask] = f;
+      a.writeIdx++;
+      sumSq += f * f;
+    }
+    const rms = Math.sqrt(sumSq / samples.length);
+    a.liveDbfs = rms > 1e-6 ? 20 * Math.log10(rms) : -120;
+    $('audioLiveDb').textContent = `${a.liveDbfs.toFixed(0)} dBFS`;
+  }
+
+  function startAudioFeed() {
+    const a = state.audio;
+    a.wantListen = true;
+    a.writeIdx = 0;
+    a.readPos = 0;
+    a.playingReady = false;
+    a.ring.fill(0);
+    ensureAudioContext();
+    if (!a.rafId) drawAudioCanvas();
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      state.ws.send(JSON.stringify({ type: 'audio_subscribe', enabled: true }));
+    }
+    renderAudioUi();
+  }
+
+  function stopAudioFeed(notifyWs = true) {
+    const a = state.audio;
+    a.wantListen = false;
+    a.streaming = false;
+    a.liveDbfs = null;
+    a.playingReady = false;
+    a.writeIdx = 0;
+    a.readPos = 0;
+    if (a.rafId) { cancelAnimationFrame(a.rafId); a.rafId = null; }
+    drawAudioCanvas();
+    if (notifyWs && state.ws && state.ws.readyState === WebSocket.OPEN) {
+      state.ws.send(JSON.stringify({ type: 'audio_subscribe', enabled: false }));
+    }
+    renderAudioUi();
+  }
+
+  async function connectWebSocket() {
+    if (state.ws) { try { state.ws.close(); } catch {} }
+    let wsEndpoint = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`;
+    try {
+      const rt = await api('/api/config/runtime');
+      if (rt.wsRelayUrl) {
+        const tokRes = await api('/api/auth/ws-token');
+        const relayBase = rt.wsRelayUrl.replace(/^http/i, 'ws').replace(/\/+$/, '');
+        wsEndpoint = `${relayBase}/ws?token=${encodeURIComponent(tokRes.token)}`;
+      }
+    } catch {}
+    const ws = new WebSocket(wsEndpoint);
+    ws.binaryType = 'arraybuffer';
+    state.ws = ws;
+
+    ws.onopen = () => {
+      $('wsPill').className = 'status-dot dot-ok';
+      if (state.audio.wantListen) {
+        ws.send(JSON.stringify({ type: 'audio_subscribe', enabled: true }));
+      }
+    };
+
+    ws.onmessage = (msg) => {
+      if (msg.data instanceof ArrayBuffer) {
+        pushPcm16Frame(msg.data);
+        return;
+      }
+      try {
+        const data = JSON.parse(msg.data);
+        if (data.type === 'connected' && data.payload?.audio) {
+          state.audio.deviceConnected = Boolean(data.payload.audio.device_connected);
+          state.audio.streaming = Boolean(data.payload.audio.streaming);
+          renderAudioUi();
+        } else if (data.type === 'audio_status' && data.payload) {
+          state.audio.deviceConnected = Boolean(data.payload.device_connected);
+          state.audio.streaming = Boolean(data.payload.streaming);
+          if (!state.audio.streaming) state.audio.liveDbfs = null;
+          renderAudioUi();
+          renderSosRecordingUi();
+        } else if (data.type === 'sos_recording_status' && data.payload) {
+          state.sosRecording = data.payload;
+          renderSosRecordingUi();
+        } else if (data.type === 'sos_recording_saved') {
+          state.sosRecording = { recording: false };
+          renderSosRecordingUi();
+          refreshSosRecordings().catch(() => {});
+        } else if (data.type === 'state_update' || data.type === 'device_offline') {
+          if (state.overview && data.payload?.state) {
+            state.overview.state = data.payload.state;
+            state.stateReceivedAtMs = Date.now();
+            renderLiveState();
+          }
+        } else if (data.type === 'activity_event') {
+          if (state.overview && data.payload?.state) {
+            state.overview.state = data.payload.state;
+            state.stateReceivedAtMs = Date.now();
+            renderLiveState();
+          }
+          refreshEvents().catch(() => {});
+          refreshStats().catch(() => {});
+        } else if (data.type === 'config_updated') {
+          loadOverview(true).catch(() => {});
+        }
+      } catch {}
+    };
+
+    ws.onclose = () => {
+      $('wsPill').className = 'status-dot dot-warn';
+      state.audio.streaming = false;
+      renderAudioUi();
+      setTimeout(() => {
+        if (!$('appView').classList.contains('hidden')) connectWebSocket();
+      }, 4000);
+    };
+  }
+
+  async function loadOverview(syncConfigForm = false) {
+    const ov = await api('/api/dashboard/overview');
+    state.overview = ov;
+    state.stateReceivedAtMs = Date.now();
+    if (ov.audio) {
+      state.audio.deviceConnected = Boolean(ov.audio.device_connected);
+      state.audio.streaming = Boolean(ov.audio.streaming);
+    }
+    if (ov.sos_recording) {
+      state.sosRecording = ov.sos_recording;
+    }
+    renderLiveState();
+    if (syncConfigForm) renderConfigEditor();
+  }
+
+  function escapeHtml(s) {
+    return String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  async function bootstrapApp() {
+    showApp();
+    $('eventDateFilter').value = todayDateStr();
+    $('statsDateInput').value = todayDateStr();
+    drawAudioCanvas();
+    await loadOverview(true);
+    await Promise.all([refreshEvents(), refreshStats(), refreshSosRecordings()]);
+    connectWebSocket();
+    if (state.pollTimer) clearInterval(state.pollTimer);
+    state.pollTimer = setInterval(() => loadOverview(false).catch(() => {}), 15000);
+    if (state.durationTimer) clearInterval(state.durationTimer);
+    state.durationTimer = setInterval(renderLiveDurations, 1000);
+  }
+
+  // Live Audio Controls
+  $('audioToggleBtn').addEventListener('click', () => {
+    if (state.audio.wantListen) stopAudioFeed(true);
+    else startAudioFeed();
+  });
+
+  $('audioFilterBtn').addEventListener('click', () => {
+    state.audio.filterEnabled = !state.audio.filterEnabled;
+    applyAudioFilterRouting();
+    renderAudioUi();
+  });
+
+  $('audioMuteBtn').addEventListener('click', () => {
+    state.audio.muted = !state.audio.muted;
+    if (state.audio.gainNode) {
+      state.audio.gainNode.gain.value = state.audio.muted ? 0 : state.audio.gain;
+    }
+    renderAudioUi();
+  });
+
+  $('audioVolume').addEventListener('input', (e) => {
+    const pct = Number(e.target.value);
+    state.audio.gain = pct / 100;
+    $('audioVolLabel').textContent = `${pct}%`;
+    if (state.audio.gainNode && !state.audio.muted) {
+      state.audio.gainNode.gain.value = state.audio.gain;
+    }
+  });
+
+  // Event listeners
+  $('loginForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    $('loginError').classList.add('hidden');
+    try {
+      await api('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: $('loginUsername').value.trim(),
+          password: $('loginPassword').value
+        })
+      });
+      await bootstrapApp();
+    } catch (err) {
+      $('loginError').textContent = err.message;
+      $('loginError').classList.remove('hidden');
+    }
+  });
+
+  $('logoutBtn').addEventListener('click', async () => {
+    await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    showLogin();
+  });
+
+  $('sosRecordBtn')?.addEventListener('click', async () => {
+    const action = state.sosRecording?.recording ? 'stop' : 'start';
+    try {
+      const res = await api('/api/dashboard/sos-record', {
+        method: 'POST',
+        body: JSON.stringify({ action })
+      });
+      if (res.status) state.sosRecording = res.status;
+      else if (action === 'stop') state.sosRecording = { recording: false };
+      renderSosRecordingUi();
+      if (action === 'stop') refreshSosRecordings().catch(() => {});
+    } catch {}
+  });
+
+  $('refreshSosRecBtn')?.addEventListener('click', () => refreshSosRecordings().catch(() => {}));
+
+  $('eventDateFilter').addEventListener('change', () => refreshEvents().catch(() => {}));
+  $('eventTypeFilter').addEventListener('change', () => refreshEvents().catch(() => {}));
+  $('refreshEventsBtn').addEventListener('click', () => refreshEvents().catch(() => {}));
+
+  $('rangeDailyBtn').addEventListener('click', () => {
+    state.statsRange = 'daily';
+    $('rangeDailyBtn').classList.add('active');
+    $('rangeWeeklyBtn').classList.remove('active');
+    refreshStats().catch(() => {});
+  });
+  $('rangeWeeklyBtn').addEventListener('click', () => {
+    state.statsRange = 'weekly';
+    $('rangeWeeklyBtn').classList.add('active');
+    $('rangeDailyBtn').classList.remove('active');
+    refreshStats().catch(() => {});
+  });
+  $('statsDateInput').addEventListener('change', () => refreshStats().catch(() => {}));
+
+  $('addZoneBtn').addEventListener('click', () => {
+    if (state.zonesDraft.length >= 8) {
+      showStatusMsg('zoneConfigMsg', 'Maximum 8 zones supported.', false);
+      return;
+    }
+    const lastMax = state.zonesDraft.reduce((m, z) => Math.max(m, Number(z.maximum_distance_cm) || 0), 0);
+    state.zonesDraft.push({
+      zone_id: `zone_${state.zonesDraft.length + 1}`,
+      zone_name: `Zone ${state.zonesDraft.length + 1}`,
+      minimum_distance_cm: Math.min(1199, lastMax + 1),
+      maximum_distance_cm: Math.min(1200, lastMax + 100),
+      icon: 'zone',
+      color: '#06b6d4',
+      enabled: true
+    });
+    renderZoneEditorRows();
+  });
+
+  $('saveZonesBtn').addEventListener('click', async () => {
+    try {
+      const data = await api('/api/config/zones', {
+        method: 'PUT',
+        body: JSON.stringify({ zones: state.zonesDraft })
+      });
+      state.overview.zones = data.zones;
+      state.overview.device.config_version = data.config_version;
+      renderConfigEditor();
+      renderLiveState();
+      showStatusMsg('zoneConfigMsg', `Zones saved (config v${data.config_version}). ESP32 will sync on next heartbeat.`, true);
+    } catch (err) {
+      showStatusMsg('zoneConfigMsg', err.message, false);
+    }
+  });
+
+  $('trackingForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const payload = {
+        presence_confirmation_seconds: Number($('setPresenceConf').value),
+        absence_confirmation_seconds: Number($('setAbsenceConf').value),
+        temp_absence_stage_seconds: Number($('setTempStage').value),
+        possibly_away_stage_seconds: Number($('setAwayStage').value),
+        zone_confirmation_seconds: Number($('setZoneConf').value),
+        zone_hysteresis_cm: Number($('setHysteresis').value),
+        status_update_interval_seconds: Number($('setStatusInterval').value)
+      };
+      const data = await api('/api/config/tracking', {
+        method: 'PUT',
+        body: JSON.stringify(payload)
+      });
+      state.overview.tracking = data.tracking;
+      state.overview.device.config_version = data.config_version;
+      $('configVersionBadge').textContent = `Config v${data.config_version}`;
+      showStatusMsg('trackingMsg', `Settings saved (config v${data.config_version}). ESP32 will sync automatically.`, true);
+    } catch (err) {
+      showStatusMsg('trackingMsg', err.message, false);
+    }
+  });
+
+  // Bottom Nav routing
+  document.querySelectorAll('.bottom-nav-item').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.bottom-nav-item').forEach((b) => b.classList.remove('active'));
+      document.querySelectorAll('.page').forEach((p) => p.classList.remove('active'));
+      btn.classList.add('active');
+      $(`tab-${btn.dataset.tab}`).classList.add('active');
+      if (btn.dataset.tab === 'activity') refreshSosRecordings().catch(() => {});
+      if (btn.dataset.tab === 'stats') refreshStats().catch(() => {});
+      if (btn.dataset.tab === 'config') renderConfigEditor();
+    });
+  });
+
+  // Boot check
+  api('/api/auth/me')
+    .then(() => bootstrapApp())
+    .catch(() => showLogin());
+})();

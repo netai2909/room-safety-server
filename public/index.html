@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f6fb">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>Room Safety</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%234f46e5'/%3E%3Cstop offset='100%25' stop-color='%23059669'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='%23eef2ff'/%3E%3Cpath d='M16 4L6 8.5v7c0 6.2 4.3 11.9 10 13.5 5.7-1.6 10-7.3 10-13.5v-7L16 4z' fill='none' stroke='url(%23g)' stroke-width='2.2'/%3E%3Ccircle cx='16' cy='15' r='3' fill='%23059669'/%3E%3Cpath d='M11.5 15a4.5 4.5 0 0 1 9 0' fill='none' stroke='%234f46e5' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <!-- Ambient Background -->
+  <div class="bg-ambient" aria-hidden="true">
+    <div class="bg-orb bg-orb-1"></div>
+    <div class="bg-orb bg-orb-2"></div>
+  </div>
+
+  <!-- Auth Gate -->
+  <div id="loginView" class="login-shell hidden">
+    <div class="login-card">
+      <div class="login-logo">
+        <div class="brand-mark brand-mark-lg">
+          <svg viewBox="0 0 32 32" fill="none">
+            <path d="M16 3.5L5.5 8v7.5c0 6.5 4.5 12.4 10.5 14 6-1.6 10.5-7.5 10.5-14V8L16 3.5z" stroke="url(#brandGradLogin)" stroke-width="2.2" stroke-linejoin="round"/>
+            <circle cx="16" cy="15.5" r="2.8" fill="#10b981"/>
+            <path d="M10.5 15.5a5.5 5.5 0 0 1 11 0" stroke="#818cf8" stroke-width="2" stroke-linecap="round"/>
+            <defs>
+              <linearGradient id="brandGradLogin" x1="5" y1="3" x2="27" y2="29" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#818cf8"/>
+                <stop offset="1" stop-color="#10b981"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div>
+          <div class="login-title">Room Safety</div>
+          <div class="login-sub">Privacy-First Radar &amp; Live Monitor</div>
+        </div>
+      </div>
+      <form id="loginForm" class="stack-form">
+        <label>
+          <span>Username</span>
+          <input id="loginUsername" type="text" autocomplete="username" value="admin" required>
+        </label>
+        <label>
+          <span>Password</span>
+          <input id="loginPassword" type="password" autocomplete="current-password" placeholder="Enter password" required>
+        </label>
+        <div id="loginError" class="alert-error hidden"></div>
+        <button type="submit" class="btn btn-primary btn-full">Sign In</button>
+      </form>
+      <p class="hint">Local session · No audio or raw radar data stored to flash.</p>
+    </div>
+  </div>
+
+  <!-- Main App -->
+  <div id="appView" class="app-shell hidden">
+
+    <!-- Clean App Header -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-left">
+          <div class="brand-mark">
+            <svg viewBox="0 0 32 32" fill="none">
+              <path d="M16 3.5L5.5 8v7.5c0 6.5 4.5 12.4 10.5 14 6-1.6 10.5-7.5 10.5-14V8L16 3.5z" stroke="url(#brandGrad)" stroke-width="2.3" stroke-linejoin="round"/>
+              <circle cx="16" cy="15.5" r="2.8" fill="#10b981"/>
+              <path d="M10.5 15.5a5.5 5.5 0 0 1 11 0" stroke="#818cf8" stroke-width="2" stroke-linecap="round"/>
+              <defs>
+                <linearGradient id="brandGrad" x1="5" y1="3" x2="27" y2="29" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#818cf8"/>
+                  <stop offset="1" stop-color="#10b981"/>
+                </linearGradient>
+              </defs>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <div class="topbar-title">Room Safety</div>
+            <div class="topbar-sub" id="deviceSubtitle">Monitored Room</div>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <div class="conn-pill" id="espPillWrap" title="Device &amp; WebSocket connection">
+            <span id="wsPill" class="status-dot dot-neutral"></span>
+            <span id="espPill" class="conn-text">Connecting</span>
+          </div>
+          <button id="logoutBtn" class="btn-logout" type="button" title="Sign out">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            <span class="logout-label">Sign Out</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- SOS Banner -->
+    <div id="sosBanner" class="sos-banner hidden">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      <span><strong>SOS ACTIVE</strong> — Check the monitored room immediately.</span>
+    </div>
+
+    <!-- Page Content -->
+    <main class="pages">
+
+      <!-- PAGE: LIVE MONITOR -->
+      <section id="tab-live" class="page active">
+
+        <!-- Hero Presence Card -->
+        <div id="heroCard" class="hero-card hero-unknown">
+          <div class="hero-eyebrow">Room Occupancy</div>
+          <div id="presenceBadge" class="presence-state state-unknown">UNKNOWN</div>
+          <div id="absenceStageText" class="hero-sub">Initializing presence engine</div>
+          <div class="hero-row">
+            <div class="hero-metric">
+              <span class="metric-label">Current Zone</span>
+              <strong id="currentZoneText">Unknown</strong>
+            </div>
+            <div class="hero-metric">
+              <span class="metric-label">Distance</span>
+              <strong id="distanceText">--</strong>
+            </div>
+            <div class="hero-metric">
+              <span class="metric-label">Session</span>
+              <strong id="sessionDurationVal">--</strong>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Distance Meter -->
+        <div class="card">
+          <div class="card-header-row">
+            <div class="card-label">Live Distance</div>
+            <span id="liveRadarDistLabel" class="pill pill-subtle pill-sm">Target: --</span>
+          </div>
+          <div class="live-radar-wrap">
+            <div id="liveRadarBar" class="live-radar-track">
+              <div id="liveRadarMarker" class="live-radar-marker hidden"></div>
+            </div>
+            <div class="live-radar-labels">
+              <span>0 cm</span>
+              <span id="liveRadarMidLabel">150 cm</span>
+              <span id="liveRadarMaxLabel">300 cm</span>
+            </div>
+            <div id="liveRadarLegend" class="radar-legend"></div>
+          </div>
+        </div>
+
+        <!-- Zone Map -->
+        <div class="card">
+          <div class="card-label">Room Zones</div>
+          <div id="zoneMap" class="zone-stack"></div>
+        </div>
+
+        <!-- Quick Stats & Environment (Unified Grid) -->
+        <div class="info-tiles">
+          <div class="info-tile">
+            <div class="tile-icon tile-icon-blue">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            </div>
+            <span class="tile-label">In Zone</span>
+            <strong id="zoneDurationVal" class="tile-val">--</strong>
+          </div>
+          <div class="info-tile">
+            <div class="tile-icon tile-icon-amber">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            </div>
+            <span class="tile-label">Absent</span>
+            <strong id="absenceDurationVal" class="tile-val">--</strong>
+          </div>
+          <div class="info-tile">
+            <div class="tile-icon tile-icon-emerald">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            </div>
+            <span class="tile-label">Confidence</span>
+            <strong id="confidenceVal" class="tile-val">--</strong>
+          </div>
+          <div class="info-tile">
+            <div class="tile-icon tile-icon-rose">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
+            </div>
+            <span class="tile-label">Temp</span>
+            <strong id="tempVal" class="tile-val">--</strong>
+          </div>
+          <div class="info-tile">
+            <div class="tile-icon tile-icon-cyan">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+            </div>
+            <span class="tile-label">Radar</span>
+            <strong id="sensorPill" class="tile-val">--</strong>
+          </div>
+          <div class="info-tile">
+            <div class="tile-icon tile-icon-indigo">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+            </div>
+            <span class="tile-label">RAM Queue</span>
+            <strong id="ramQueueVal" class="tile-val">--</strong>
+          </div>
+        </div>
+        <span id="humidityVal" class="hidden">--</span>
+
+        <!-- Live Audio -->
+        <div class="card audio-card">
+          <div class="card-header-row">
+            <div class="card-label-icon">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+              <span>Live Audio</span>
+            </div>
+            <span id="audioStatusPill" class="pill pill-neutral pill-sm">Offline</span>
+          </div>
+          <div class="audio-canvas-wrap">
+            <canvas id="audioCanvas" class="audio-canvas" width="600" height="72"></canvas>
+            <span id="audioIdleHint" class="audio-idle-hint">Tap Listen to stream live room audio</span>
+          </div>
+          <div class="audio-controls-simple">
+            <button id="audioToggleBtn" class="btn btn-primary audio-big-btn" type="button">Listen Live</button>
+            <button id="audioFilterBtn" class="btn btn-filter active audio-big-btn" type="button">Filter: ON</button>
+            <button id="audioMuteBtn" class="btn btn-ghost audio-big-btn" type="button" disabled>Mute</button>
+          </div>
+          <div class="sos-rec-bar">
+            <button id="sosRecordBtn" class="btn btn-danger btn-sm" type="button">SOS Record (1 min)</button>
+            <span id="sosRecStatusText" class="hint-text">Auto-records 60s noise-filtered WAV on SOS &rarr; saves to DB &amp; Telegram</span>
+          </div>
+          <div class="audio-vol-row">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="muted"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+            <input id="audioVolume" type="range" min="0" max="200" value="100">
+            <span id="audioVolLabel" class="vol-label">100%</span>
+            <span id="audioLiveDb" class="pill pill-neutral pill-sm">-- dBFS</span>
+          </div>
+          <div id="audioFilterHint" class="hint-text">260 Hz–3.3 kHz voice bandpass + adaptive noise gate active.</div>
+        </div>
+
+        <div class="page-footer-spacer"></div>
+      </section>
+
+      <!-- PAGE: ACTIVITY -->
+      <section id="tab-activity" class="page">
+        <div class="card">
+          <div class="card-header-row">
+            <div class="card-label">SOS Audio Recordings</div>
+            <button id="refreshSosRecBtn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+          </div>
+          <div id="sosRecordingsList" class="sos-rec-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header-row">
+            <div class="card-label">Activity Log</div>
+            <button id="refreshEventsBtn" class="btn btn-ghost btn-sm" type="button">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+              <span>Refresh</span>
+            </button>
+          </div>
+          <div class="filters-grid">
+            <label class="filter-field">
+              <span>Date</span>
+              <input id="eventDateFilter" type="date" class="input-sm">
+            </label>
+            <label class="filter-field">
+              <span>Event Type</span>
+              <select id="eventTypeFilter" class="input-sm">
+                <option value="">All Events</option>
+                <option value="person_entered">Entry</option>
+                <option value="person_left">Exit</option>
+                <option value="zone_changed">Zone Change</option>
+                <option value="temporary_absence_started">Temp Absent</option>
+                <option value="sensor_online">Sensor Online</option>
+                <option value="sensor_offline">Sensor Offline</option>
+              </select>
+            </label>
+          </div>
+          <ul id="timelineList" class="timeline"></ul>
+        </div>
+        <div class="page-footer-spacer"></div>
+      </section>
+
+      <!-- PAGE: STATS -->
+      <section id="tab-stats" class="page">
+        <!-- KPI Row -->
+        <div class="kpi-row">
+          <div class="kpi-card">
+            <span class="metric-label">Room Time</span>
+            <strong id="kpiRoomTime" class="kpi-val">--</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="metric-label">Visits</span>
+            <strong id="kpiVisits" class="kpi-val">--</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="metric-label">Avg Session</span>
+            <strong id="kpiAvgSession" class="kpi-val">--</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="metric-label">Exits</span>
+            <strong id="kpiExits" class="kpi-val">--</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="metric-label">Total Absent</span>
+            <strong id="kpiTotalAbsence" class="kpi-val">--</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="metric-label">Longest Away</span>
+            <strong id="kpiLongestAbsence" class="kpi-val">--</strong>
+          </div>
+        </div>
+
+        <!-- Activity Chart -->
+        <div class="card">
+          <div class="stats-toolbar">
+            <div class="card-label" id="timelineChartTitle" style="margin:0">Hourly Room Activity</div>
+            <div class="stats-controls">
+              <div class="segmented">
+                <button id="rangeDailyBtn" class="seg-btn active" type="button">Today</button>
+                <button id="rangeWeeklyBtn" class="seg-btn" type="button">7 Days</button>
+              </div>
+              <input id="statsDateInput" type="date" class="input-sm">
+            </div>
+          </div>
+          <div id="activityChart" class="chart-box"></div>
+        </div>
+
+        <!-- Zone Bars -->
+        <div class="card">
+          <div class="card-label">Time by Zone</div>
+          <div id="zoneBars" class="zone-bars"></div>
+        </div>
+
+        <!-- Zone Table -->
+        <div class="card">
+          <div class="card-label">Zone Duration Details</div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Zone</th>
+                  <th class="num">Total</th>
+                  <th class="num">Visits</th>
+                  <th class="num">Avg</th>
+                  <th class="num">Longest</th>
+                  <th class="num">Last</th>
+                </tr>
+              </thead>
+              <tbody id="zoneStatsTable"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Session History -->
+        <div class="card">
+          <div class="card-label">Session History</div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Entry</th>
+                  <th>Exit</th>
+                  <th class="num">Duration</th>
+                  <th>Start Zone</th>
+                  <th>End Zone</th>
+                </tr>
+              </thead>
+              <tbody id="sessionsTable"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="page-footer-spacer"></div>
+      </section>
+
+      <!-- PAGE: SETTINGS -->
+      <section id="tab-config" class="page">
+        <!-- Zone Calibration -->
+        <div class="card">
+          <div class="card-header-row">
+            <div class="card-label">Zone Calibration</div>
+            <button id="addZoneBtn" class="btn btn-ghost btn-sm" type="button">+ Add Zone</button>
+          </div>
+          <p class="muted small" style="margin:0 0 12px">Set radial distance ranges (0–1200 cm). Changes sync to your sensor automatically.</p>
+          <div id="zoneRuler" class="zone-ruler"></div>
+          <div class="ruler-ticks">
+            <span>0 cm</span>
+            <span id="rulerMidTick">150 cm</span>
+            <span id="rulerMaxTick">300 cm</span>
+          </div>
+          <div id="zoneConfigList" class="zone-editor-list"></div>
+          <div id="zoneConfigMsg" class="status-msg hidden"></div>
+          <div class="actions-row">
+            <button id="saveZonesBtn" class="btn btn-primary" type="button">Save &amp; Sync Zones</button>
+          </div>
+          <div class="info-note">
+            <strong>Live Distance:</strong> <span id="settingsLiveDist">--</span> — Stand in each spot to measure its distance before saving.
+          </div>
+        </div>
+
+        <!-- Tracking Settings -->
+        <div class="card">
+          <div class="card-header-row">
+            <div class="card-label">Tracking Settings</div>
+            <span id="configVersionBadge" class="pill pill-subtle pill-sm">Config v1</span>
+          </div>
+          <form id="trackingForm" class="stack-form">
+            <div class="form-grid">
+              <label>
+                <span>Presence Confirm <small>(sec)</small></span>
+                <input id="setPresenceConf" type="number" min="1" max="60" required>
+              </label>
+              <label>
+                <span>Absence Confirm <small>(sec)</small></span>
+                <input id="setAbsenceConf" type="number" min="3" max="1800" required>
+              </label>
+              <label>
+                <span>Temp Absent Stage <small>(sec)</small></span>
+                <input id="setTempStage" type="number" min="5" max="600" required>
+              </label>
+              <label>
+                <span>Possibly Away <small>(sec)</small></span>
+                <input id="setAwayStage" type="number" min="30" max="3600" required>
+              </label>
+              <label>
+                <span>Zone Confirm <small>(sec)</small></span>
+                <input id="setZoneConf" type="number" min="1" max="60" required>
+              </label>
+              <label>
+                <span>Boundary Hysteresis <small>(cm)</small></span>
+                <input id="setHysteresis" type="number" min="0" max="100" required>
+              </label>
+              <label class="span-full-sm">
+                <span>Heartbeat Interval <small>(sec)</small></span>
+                <input id="setStatusInterval" type="number" min="2" max="300" required>
+              </label>
+            </div>
+            <div id="trackingMsg" class="status-msg hidden"></div>
+            <div class="actions-row">
+              <button type="submit" class="btn btn-primary">Save &amp; Sync Settings</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="page-footer-spacer"></div>
+      </section>
+
+    </main>
+
+    <!-- Bottom Nav Bar -->
+    <nav class="bottom-nav" role="tablist">
+      <div class="bottom-nav-inner">
+        <button class="bottom-nav-item active" data-tab="live" type="button">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+          <span>Live</span>
+        </button>
+        <button class="bottom-nav-item" data-tab="activity" type="button">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span>Activity</span>
+        </button>
+        <button class="bottom-nav-item" data-tab="stats" type="button">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <span>Stats</span>
+        </button>
+        <button class="bottom-nav-item" data-tab="config" type="button">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Settings</span>
+        </button>
+      </div>
+    </nav>
+
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

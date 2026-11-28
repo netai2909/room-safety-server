@@ -1,0 +1,19 @@
+{
+  "name": "room-safety-server",
+  "version": "1.0.0",
+  "description": "Privacy-first LD2420 Room Presence, Zone Tracking & Activity Backend + Dashboard",
+  "main": "src/server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "express": "^4.21.2",
+    "ws": "^8.18.0"
+  }
+}
