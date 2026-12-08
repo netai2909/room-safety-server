@@ -13,7 +13,19 @@ const VALID_EVENT_TYPES = new Set([
   'sensor_offline',
   'sensor_error',
   'device_online',
-  'device_offline'
+  'device_offline',
+  'sos_triggered',
+  'sos_acknowledged',
+  'sos_cleared',
+  'loud_sound_detected',
+  'temperature_warning',
+  'temperature_critical',
+  'temperature_rapid_rise',
+  'temperature_normal',
+  'sensor_fault',
+  'sensor_recovered',
+  'sound_muted',
+  'sound_unmuted'
 ]);
 
 const VALID_PRESENCE_STATES = new Set([
@@ -196,7 +208,7 @@ function createPresenceService(db, wsHub, sosRecorder = null) {
       `,
         deviceId, seq, eventType, prevZone, curZone,
         distCm, distValid, confidence, durationSec,
-        rawTs, nowIso, metadata
+        effectiveTs, nowIso, metadata
       );
 
       const dev = await tx.get('SELECT config_version FROM devices WHERE device_id = ?', deviceId);
@@ -328,16 +340,30 @@ function createPresenceService(db, wsHub, sosRecorder = null) {
     const visitsToday = Math.max(0, Number(payload?.visits_today || 0) | 0);
     const exitsToday = Math.max(0, Number(payload?.exits_today || 0) | 0);
     const tempC = Number(payload?.temperature_c ?? 0);
+    const pressureHpa = Number(payload?.pressure_hpa ?? 0);
     const humPct = Number(payload?.humidity_pct ?? 0);
     const humAvail = payload?.humidity_available ? 1 : 0;
     const bmpAvail = payload?.bmp_available ? 1 : 0;
+    const micReady = payload?.mic_ready ? 1 : 0;
+    const micCalibrated = payload?.mic_calibrated ? 1 : 0;
     const soundDbfs = Number(payload?.sound_dbfs ?? -120);
+    const soundBaseline = Number(payload?.sound_baseline_dbfs ?? -65);
+    const soundThreshold = Number(payload?.sound_threshold_dbfs ?? Math.max(soundBaseline + 20, -50));
+    const soundAlert = payload?.sound_alert ? 1 : 0;
+    const soundMutedUntil = payload?.sound_muted_until ? String(payload.sound_muted_until).slice(0, 40) : null;
+    const tempAlert = Math.max(0, Math.min(2, Number(payload?.temperature_alert || 0) | 0));
     const sosActive = payload?.sos_active ? 1 : 0;
+    const sosReminders = Math.max(0, Number(payload?.sos_reminders || 0) | 0);
+    const lastSosAck = payload?.last_sos_ack ? String(payload.last_sos_ack).slice(0, 80) : null;
+    const recordingActive = payload?.recording_active ? 1 : 0;
+    const wifiRssi = Number(payload?.wifi_rssi ?? 0) | 0;
     const ramPending = Math.max(0, Number(payload?.ram_queue_pending || 0) | 0);
     const nowIso = new Date().toISOString();
 
-    const prevState = await db.get('SELECT sos_active FROM device_state WHERE device_id = ?', deviceId);
+    const prevState = await db.get('SELECT sos_active, sound_alert, sound_muted_until FROM device_state WHERE device_id = ?', deviceId);
     const sosTriggeredNow = sosActive === 1 && (!prevState || !prevState.sos_active);
+    const soundTriggeredNow = soundAlert === 1 && (!prevState || !prevState.sound_alert);
+    const isMuted = prevState?.sound_muted_until && Date.parse(prevState.sound_muted_until) > Date.now();
 
     await db.run(`
       UPDATE device_state SET
@@ -355,11 +381,23 @@ function createPresenceService(db, wsHub, sosRecorder = null) {
         visits_today = ?,
         exits_today = ?,
         temperature_c = ?,
+        pressure_hpa = ?,
         humidity_pct = ?,
         humidity_available = ?,
         bmp_available = ?,
+        mic_ready = ?,
+        mic_calibrated = ?,
         sound_dbfs = ?,
+        sound_baseline_dbfs = ?,
+        sound_threshold_dbfs = ?,
+        sound_alert = ?,
+        sound_muted_until = COALESCE(?, sound_muted_until),
+        temperature_alert = ?,
         sos_active = ?,
+        sos_reminders = ?,
+        last_sos_ack = COALESCE(?, last_sos_ack),
+        recording_active = ?,
+        wifi_rssi = ?,
         ram_queue_pending = ?,
         sensor_status = ?,
         connectivity_status = 'ONLINE',
@@ -371,10 +409,15 @@ function createPresenceService(db, wsHub, sosRecorder = null) {
       distCm, Number.isFinite(distM) ? distM : 0, distValid, confidence,
       curZoneDur, curSessSec, curAbsSec, visitsToday, exitsToday,
       Number.isFinite(tempC) ? tempC : 0,
+      Number.isFinite(pressureHpa) ? pressureHpa : 0,
       Number.isFinite(humPct) ? humPct : 0,
-      humAvail, bmpAvail,
+      humAvail, bmpAvail, micReady, micCalibrated,
       Number.isFinite(soundDbfs) ? soundDbfs : -120,
-      sosActive, ramPending, sensorStatus, nowIso, nowIso, deviceId
+      Number.isFinite(soundBaseline) ? soundBaseline : -65,
+      Number.isFinite(soundThreshold) ? soundThreshold : -45,
+      soundAlert, soundMutedUntil, tempAlert,
+      sosActive, sosReminders, lastSosAck, recordingActive, wifiRssi,
+      ramPending, sensorStatus, nowIso, nowIso, deviceId
     );
 
     const dev = await db.get('SELECT config_version FROM devices WHERE device_id = ?', deviceId);
@@ -385,6 +428,8 @@ function createPresenceService(db, wsHub, sosRecorder = null) {
     }
     if (sosTriggeredNow && sosRecorder) {
       sosRecorder.startRecording(deviceId, 'device_sos');
+    } else if (soundTriggeredNow && !isMuted && sosRecorder) {
+      sosRecorder.startRecording(deviceId, 'loud_sound', 15);
     }
 
     return {
@@ -753,6 +798,100 @@ function createPresenceService(db, wsHub, sosRecorder = null) {
     }
   }
 
+  async function recordCaregiverEvent(deviceId, eventType, note) {
+    const nowIso = new Date().toISOString();
+    const seq = Math.floor(Date.now() / 1000);
+    const st = await db.get('SELECT * FROM device_state WHERE device_id = ?', deviceId);
+    const metadata = JSON.stringify({ note: String(note || '').slice(0, 120), source: 'caregiver_dashboard' });
+    await db.run(`
+      INSERT OR IGNORE INTO activity_events (
+        device_id, seq, event_type, previous_zone, current_zone,
+        distance_cm, distance_valid, confidence, duration_sec,
+        event_timestamp, server_received_at, metadata
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+    `,
+      deviceId, seq, eventType,
+      st?.current_zone || 'unknown', st?.current_zone || 'unknown',
+      st?.last_distance_cm || 0, st?.distance_valid || 0, st?.confidence || 0,
+      nowIso, nowIso, metadata
+    );
+    const saved = await db.get(
+      'SELECT * FROM activity_events WHERE device_id = ? ORDER BY id DESC LIMIT 1',
+      deviceId
+    );
+    return saved;
+  }
+
+  async function acknowledgeSos(deviceId, actorName = 'Caregiver') {
+    const nowIso = new Date().toISOString();
+    const ackText = `${String(actorName).slice(0, 32)} at ${nowIso}`;
+    await db.run(
+      'UPDATE device_state SET sos_active = 0, sos_reminders = 0, last_sos_ack = ?, updated_at = ? WHERE device_id = ?',
+      ackText, nowIso, deviceId
+    );
+    const ev = await recordCaregiverEvent(deviceId, 'sos_acknowledged', `SOS acknowledged by ${actorName}`);
+    const state = await db.get('SELECT * FROM device_state WHERE device_id = ?', deviceId);
+    if (wsHub) {
+      wsHub.broadcast('state_update', { deviceId, state });
+      if (ev) wsHub.broadcast('activity_event', { deviceId, event: ev, state });
+    }
+    return { ok: true, state };
+  }
+
+  async function triggerSos(deviceId, actorName = 'Caregiver') {
+    const nowIso = new Date().toISOString();
+    await db.run(
+      'UPDATE device_state SET sos_active = 1, sos_reminders = 0, updated_at = ? WHERE device_id = ?',
+      nowIso, deviceId
+    );
+    const ev = await recordCaregiverEvent(deviceId, 'sos_triggered', `SOS triggered from dashboard by ${actorName}`);
+    const state = await db.get('SELECT * FROM device_state WHERE device_id = ?', deviceId);
+    if (wsHub) {
+      wsHub.broadcast('state_update', { deviceId, state });
+      if (ev) wsHub.broadcast('activity_event', { deviceId, event: ev, state });
+    }
+    if (sosRecorder) {
+      sosRecorder.startRecording(deviceId, 'web_sos');
+    }
+    return { ok: true, state };
+  }
+
+  async function setSoundMute(deviceId, minutes = 60, actorName = 'Caregiver') {
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const mins = Math.max(0, Math.min(720, Number(minutes) || 0));
+    const mutedUntil = mins > 0 ? new Date(nowMs + mins * 60000).toISOString() : null;
+    await db.run(
+      'UPDATE device_state SET sound_muted_until = ?, sound_alert = CASE WHEN ? > 0 THEN 0 ELSE sound_alert END, updated_at = ? WHERE device_id = ?',
+      mutedUntil, mins, nowIso, deviceId
+    );
+    const evType = mins > 0 ? 'sound_muted' : 'sound_unmuted';
+    const evNote = mins > 0 ? `Sound alerts muted for ${mins} min by ${actorName}` : `Sound alerts resumed by ${actorName}`;
+    const ev = await recordCaregiverEvent(deviceId, evType, evNote);
+    const state = await db.get('SELECT * FROM device_state WHERE device_id = ?', deviceId);
+    if (wsHub) {
+      wsHub.broadcast('state_update', { deviceId, state });
+      if (ev) wsHub.broadcast('activity_event', { deviceId, event: ev, state });
+    }
+    return { ok: true, muted_until: mutedUntil, state };
+  }
+
+  async function deleteRecording(deviceId, recordingId) {
+    const res = await db.run(
+      'DELETE FROM sos_recordings WHERE id = ? AND device_id = ?',
+      recordingId, deviceId
+    );
+    return { ok: true, deleted: res.changes > 0 };
+  }
+
+  async function sweepExpiredRecordings() {
+    const nowIso = new Date().toISOString();
+    await db.run(
+      'DELETE FROM sos_recordings WHERE expires_at IS NOT NULL AND expires_at <= ?',
+      nowIso
+    );
+  }
+
   return {
     ingestDeviceEvent,
     ingestDeviceState,
@@ -763,7 +902,12 @@ function createPresenceService(db, wsHub, sosRecorder = null) {
     getEvents,
     getSessions,
     getStats,
-    sweepOfflineDevices
+    sweepOfflineDevices,
+    acknowledgeSos,
+    triggerSos,
+    setSoundMute,
+    deleteRecording,
+    sweepExpiredRecordings
   };
 }
 

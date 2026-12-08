@@ -144,11 +144,23 @@ const SCHEMA_SQL = `
     visits_today INTEGER NOT NULL DEFAULT 0,
     exits_today INTEGER NOT NULL DEFAULT 0,
     temperature_c REAL NOT NULL DEFAULT 0,
+    pressure_hpa REAL NOT NULL DEFAULT 0,
     humidity_pct REAL NOT NULL DEFAULT 0,
     humidity_available INTEGER NOT NULL DEFAULT 0,
     bmp_available INTEGER NOT NULL DEFAULT 0,
+    mic_ready INTEGER NOT NULL DEFAULT 0,
+    mic_calibrated INTEGER NOT NULL DEFAULT 0,
     sound_dbfs REAL NOT NULL DEFAULT -120,
+    sound_baseline_dbfs REAL NOT NULL DEFAULT -65,
+    sound_threshold_dbfs REAL NOT NULL DEFAULT -45,
+    sound_alert INTEGER NOT NULL DEFAULT 0,
+    sound_muted_until TEXT,
+    temperature_alert INTEGER NOT NULL DEFAULT 0,
     sos_active INTEGER NOT NULL DEFAULT 0,
+    sos_reminders INTEGER NOT NULL DEFAULT 0,
+    last_sos_ack TEXT,
+    recording_active INTEGER NOT NULL DEFAULT 0,
+    wifi_rssi INTEGER NOT NULL DEFAULT 0,
     ram_queue_pending INTEGER NOT NULL DEFAULT 0,
     sensor_status TEXT NOT NULL DEFAULT 'INITIALIZING',
     connectivity_status TEXT NOT NULL DEFAULT 'OFFLINE',
@@ -259,6 +271,7 @@ const SCHEMA_SQL = `
     filtered INTEGER NOT NULL DEFAULT 1,
     telegram_sent INTEGER NOT NULL DEFAULT 0,
     telegram_error TEXT,
+    expires_at TEXT,
     audio_data BLOB NOT NULL,
     FOREIGN KEY (device_id) REFERENCES devices(device_id) ON DELETE CASCADE
   );
@@ -272,6 +285,26 @@ async function initDatabase(cfg) {
     : createLocalAdapter(cfg.dbPath);
 
   await db.exec(SCHEMA_SQL);
+
+  // Safe migrations for existing databases
+  const migrations = [
+    'ALTER TABLE device_state ADD COLUMN pressure_hpa REAL NOT NULL DEFAULT 0',
+    'ALTER TABLE device_state ADD COLUMN mic_ready INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE device_state ADD COLUMN mic_calibrated INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE device_state ADD COLUMN sound_baseline_dbfs REAL NOT NULL DEFAULT -65',
+    'ALTER TABLE device_state ADD COLUMN sound_threshold_dbfs REAL NOT NULL DEFAULT -45',
+    'ALTER TABLE device_state ADD COLUMN sound_alert INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE device_state ADD COLUMN sound_muted_until TEXT',
+    'ALTER TABLE device_state ADD COLUMN temperature_alert INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE device_state ADD COLUMN sos_reminders INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE device_state ADD COLUMN last_sos_ack TEXT',
+    'ALTER TABLE device_state ADD COLUMN recording_active INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE device_state ADD COLUMN wifi_rssi INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE sos_recordings ADD COLUMN expires_at TEXT'
+  ];
+  for (const sql of migrations) {
+    try { await db.exec(sql); } catch {}
+  }
 
   const nowIso = new Date().toISOString();
 
@@ -289,7 +322,7 @@ async function initDatabase(cfg) {
   if (!existingDevice) {
     await db.run(
       'INSERT INTO devices (device_id, name, api_key_hash, config_version, created_at) VALUES (?, ?, ?, 1, ?)',
-      devId, 'Monitored Room (ESP32 + LD2420)', apiKeyHash, nowIso
+      devId, 'Monitored Room (ESP32 + LD2420 + INMP441 + BMP280)', apiKeyHash, nowIso
     );
   } else {
     await db.run('UPDATE devices SET api_key_hash = ? WHERE device_id = ?', apiKeyHash, devId);

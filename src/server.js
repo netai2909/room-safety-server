@@ -136,6 +136,23 @@ async function createApp(overrides = {}) {
     }
   });
 
+  app.get('/api/devices/commands', deviceLimiter, deviceAuth, async (req, res) => {
+    try {
+      const st = await db.get(
+        'SELECT sos_active, sound_muted_until, last_sos_ack FROM device_state WHERE device_id = ?',
+        req.device.deviceId
+      );
+      return res.json({
+        sos_active: Boolean(st?.sos_active),
+        sound_muted_until: st?.sound_muted_until || null,
+        last_sos_ack: st?.last_sos_ack || null,
+        config_version: req.device.configVersion
+      });
+    } catch (err) {
+      return res.status(500).json({ error: err.message || 'Failed to load device commands' });
+    }
+  });
+
   // ---- Dashboard Endpoints (Authenticated User) ----
   function resolveDeviceId(req) {
     return String(req.query.deviceId || req.body?.device_id || cfg.defaultDeviceId).trim();
@@ -171,13 +188,42 @@ async function createApp(overrides = {}) {
     return res.json(started);
   });
 
+  app.post('/api/dashboard/sos/ack', userAuth, async (req, res) => {
+    try {
+      const result = await service.acknowledgeSos(resolveDeviceId(req), req.user?.username || 'Caregiver');
+      return res.json(result);
+    } catch (err) {
+      return res.status(500).json({ error: err.message || 'Failed to acknowledge SOS' });
+    }
+  });
+
+  app.post('/api/dashboard/sos/trigger', userAuth, async (req, res) => {
+    try {
+      const result = await service.triggerSos(resolveDeviceId(req), req.user?.username || 'Caregiver');
+      return res.json(result);
+    } catch (err) {
+      return res.status(500).json({ error: err.message || 'Failed to trigger SOS' });
+    }
+  });
+
+  app.post('/api/dashboard/sound/mute', userAuth, async (req, res) => {
+    try {
+      const minutes = req.body?.minutes ?? 60;
+      const result = await service.setSoundMute(resolveDeviceId(req), minutes, req.user?.username || 'Caregiver');
+      return res.json(result);
+    } catch (err) {
+      return res.status(500).json({ error: err.message || 'Failed to update sound mute' });
+    }
+  });
+
   app.get('/api/dashboard/sos-recordings', userAuth, async (req, res) => {
     try {
       const devId = resolveDeviceId(req);
+      await service.sweepExpiredRecordings();
       const limit = Math.max(1, Math.min(50, Number(req.query.limit || 20) | 0));
       const recordings = await db.all(`
         SELECT id, device_id, trigger_source, started_at, completed_at, duration_sec,
-               sample_rate, mime_type, byte_size, filtered, telegram_sent, telegram_error
+               sample_rate, mime_type, byte_size, filtered, telegram_sent, telegram_error, expires_at
         FROM sos_recordings
         WHERE device_id = ?
         ORDER BY started_at DESC
@@ -186,6 +232,21 @@ async function createApp(overrides = {}) {
       return res.json({ recordings });
     } catch (err) {
       return res.status(500).json({ error: err.message || 'Failed to load recordings' });
+    }
+  });
+
+  app.delete('/api/dashboard/sos-recordings/:id', userAuth, async (req, res) => {
+    try {
+      const devId = resolveDeviceId(req);
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ error: 'Invalid recording id' });
+      }
+      const result = await service.deleteRecording(devId, id);
+      if (!result.deleted) return res.status(404).json({ error: 'Recording not found' });
+      return res.json(result);
+    } catch (err) {
+      return res.status(500).json({ error: err.message || 'Failed to delete recording' });
     }
   });
 
@@ -295,7 +356,10 @@ async function createApp(overrides = {}) {
 
   const watchdogTimer = cfg.isVercel
     ? null
-    : setInterval(() => service.sweepOfflineDevices().catch(() => {}), 15000);
+    : setInterval(() => {
+        service.sweepOfflineDevices().catch(() => {});
+        service.sweepExpiredRecordings().catch(() => {});
+      }, 15000);
   if (watchdogTimer) watchdogTimer.unref();
 
   function shutdown() {

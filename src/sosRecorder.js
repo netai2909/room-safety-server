@@ -183,12 +183,13 @@ function createSosRecorder({ db, wsHub, cfg, fetchFn = globalThis.fetch }) {
     }
 
     const wavBuffer = encodeWav(pcm16, 16000);
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
     const info = await db.run(`
       INSERT INTO sos_recordings (
         device_id, trigger_source, started_at, completed_at, duration_sec,
-        sample_rate, mime_type, byte_size, filtered, telegram_sent, telegram_error, audio_data
-      ) VALUES (?, ?, ?, ?, ?, 16000, 'audio/wav', ?, 1, 0, NULL, ?)
-    `, deviceId, rec.triggerSource, rec.startedAt, completedAt, actualSec, wavBuffer.length, wavBuffer);
+        sample_rate, mime_type, byte_size, filtered, telegram_sent, telegram_error, expires_at, audio_data
+      ) VALUES (?, ?, ?, ?, ?, 16000, 'audio/wav', ?, 1, 0, NULL, ?, ?)
+    `, deviceId, rec.triggerSource, rec.startedAt, completedAt, actualSec, wavBuffer.length, expiresAt, wavBuffer);
 
     const recordingId = Number(info.lastInsertRowid);
     let tg = { sent: false, error: null };
@@ -218,7 +219,8 @@ function createSosRecorder({ db, wsHub, cfg, fetchFn = globalThis.fetch }) {
       byte_size: wavBuffer.length,
       filtered: true,
       telegram_sent: tg.sent,
-      telegram_error: tg.error
+      telegram_error: tg.error,
+      expires_at: expiresAt
     };
     wsHub.broadcast('sos_recording_saved', summary);
     return { saved: true, ...summary };

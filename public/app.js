@@ -99,20 +99,20 @@
   function presenceDisplay(st) {
     if (!st) return { text: 'UNKNOWN', cls: 'state-unknown', heroCls: 'hero-unknown', sub: '' };
     if (st.presence_state === 'SENSOR_ERROR' || st.sensor_status === 'OFFLINE') {
-      return { text: 'UNKNOWN', cls: 'state-error', heroCls: 'hero-error', sub: 'Sensor offline — presence cannot be determined' };
+      return { text: 'SENSOR FAULT', cls: 'state-error', heroCls: 'hero-error', sub: 'Radar offline — occupancy cannot be determined' };
     }
     if (st.presence_state === 'PRESENT') {
-      return { text: 'PRESENT', cls: 'state-present', heroCls: 'hero-present', sub: 'Confirmed occupancy in room' };
+      return { text: 'OCCUPIED', cls: 'state-present', heroCls: 'hero-present', sub: 'Presence confirmed by HLK-LD2420 radar' };
     }
     if (st.presence_state === 'TEMPORARILY_ABSENT') {
       const stage = st.absence_stage || 'Temporarily absent';
-      return { text: stage.toUpperCase(), cls: 'state-temp', heroCls: 'hero-temp', sub: 'Detection interrupted — awaiting confirmation' };
+      return { text: stage.toUpperCase(), cls: 'state-temp', heroCls: 'hero-temp', sub: 'Detection interrupted — awaiting 20s vacancy delay' };
     }
     if (st.presence_state === 'ABSENT') {
-      const stage = st.absence_stage && st.absence_stage !== 'None' ? st.absence_stage : 'Absent';
-      return { text: stage.toUpperCase(), cls: 'state-absent', heroCls: 'hero-absent', sub: 'Room currently unoccupied' };
+      const stage = st.absence_stage && st.absence_stage !== 'None' ? st.absence_stage : 'Empty';
+      return { text: stage.toUpperCase(), cls: 'state-absent', heroCls: 'hero-absent', sub: 'Room currently vacant' };
     }
-    return { text: 'UNKNOWN', cls: 'state-unknown', heroCls: 'hero-unknown', sub: 'Initializing presence engine' };
+    return { text: 'INITIALIZING', cls: 'state-unknown', heroCls: 'hero-unknown', sub: 'Radar warm-up (3s)' };
   }
 
   function zoneLabel(zoneId) {
@@ -143,9 +143,12 @@
       ? Math.max(0, Math.floor((Date.now() - state.stateReceivedAtMs) / 1000))
       : 0;
 
-    $('zoneDurationVal').textContent = !isUnknownZone
-      ? fmtDur((st.current_zone_duration_sec || 0) + (st.presence_state === 'PRESENT' ? elapsedSec : 0))
-      : '--';
+    const zoneDurEl = $('zoneDurationVal');
+    if (zoneDurEl) {
+      zoneDurEl.textContent = !isUnknownZone
+        ? fmtDur((st.current_zone_duration_sec || 0) + (st.presence_state === 'PRESENT' ? elapsedSec : 0))
+        : '--';
+    }
     $('sessionDurationVal').textContent = st.presence_state === 'PRESENT' || st.presence_state === 'TEMPORARILY_ABSENT'
       ? fmtDur((st.current_session_sec || 0) + elapsedSec)
       : '0s';
@@ -163,16 +166,16 @@
     const bar = btn.closest('.sos-rec-bar');
     if (rec && rec.recording) {
       const elapsed = rec.started_at ? Math.max(0, Math.floor((Date.now() - Date.parse(rec.started_at)) / 1000)) : 0;
-      const rem = Math.max(0, (rec.duration_sec || 60) - elapsed);
+      const rem = Math.max(0, (rec.duration_sec || 30) - elapsed);
       btn.textContent = `Stop (${rem}s)`;
-      txt.textContent = `Recording clean SOS audio (${rem}s left) → DB & Telegram...`;
+      txt.textContent = `Recording event audio (${rem}s left) → temporary storage & Telegram...`;
       if (bar) bar.classList.add('is-recording');
     } else {
-      btn.textContent = 'SOS Record (1 min)';
+      btn.textContent = 'Record SOS Clip (30s)';
       btn.disabled = !state.audio.deviceConnected;
       txt.textContent = state.audio.deviceConnected
-        ? 'Auto-records 60s noise-filtered WAV on SOS → saves to DB & Telegram'
-        : 'Connect device mic to enable 60s SOS audio recording';
+        ? 'Event-triggered WAV capture (30s SOS / 15s Loud Sound) · 15-min auto-delete'
+        : 'Text alert is always sent before audio upload (connect device mic to record from web)';
       if (bar) bar.classList.remove('is-recording');
     }
   }
@@ -245,6 +248,27 @@
     $('sensorPill').style.color = senOk ? 'var(--ok-light)' : (st.sensor_status === 'OFFLINE' ? 'var(--danger-light)' : 'var(--warn-light)');
 
     $('sosBanner').classList.toggle('hidden', !st.sos_active);
+    const sosBannerMeta = $('sosBannerMeta');
+    if (sosBannerMeta) {
+      sosBannerMeta.textContent = st.sos_reminders > 0
+        ? `Reminder ${st.sos_reminders}/5 · Check the monitored room immediately.`
+        : 'Assistance button pressed or triggered · Check the monitored room immediately.';
+    }
+    const heroSosBtn = $('heroSosBtn');
+    const heroAckBtn = $('heroAckBtn');
+    if (heroSosBtn) heroSosBtn.classList.toggle('hidden', Boolean(st.sos_active));
+    if (heroAckBtn) heroAckBtn.classList.toggle('hidden', !st.sos_active);
+
+    const lastAckLine = $('lastAckLine');
+    if (lastAckLine) {
+      if (st.last_sos_ack && !st.sos_active) {
+        lastAckLine.textContent = `Last SOS acknowledged by ${st.last_sos_ack}`;
+        lastAckLine.classList.remove('hidden');
+      } else {
+        lastAckLine.classList.add('hidden');
+      }
+    }
+
     const lastEl = $('lastUpdateText');
     if (lastEl) lastEl.textContent = `Updated: ${fmtTime(st.last_seen_at || st.updated_at)}`;
 
@@ -256,25 +280,136 @@
     badge.className = `presence-state ${disp.cls}`;
     $('absenceStageText').textContent = disp.sub;
 
+    const visitsEl = $('visitsTodayVal');
+    if (visitsEl) visitsEl.textContent = String(st.visits_today ?? ov.todayStats?.visit_count ?? 0);
+
+    // Hardware LED Status Mirror (Patent Section 5.10)
+    const isPresent = st.presence_state === 'PRESENT';
+    const isRec = Boolean(st.recording_active || state.sosRecording?.recording);
+    const hasWarning = Boolean(st.sound_alert || (st.temperature_alert && st.temperature_alert > 0) || (st.bmp_available && Number(st.temperature_c) >= 35));
+    const hasFault = !espOnline || st.sensor_status === 'OFFLINE' || st.sensor_status === 'SENSOR_ERROR' || !st.bmp_available;
+
+    const ledG = $('ledGreenDot');
+    const ledGTxt = $('ledGreenText');
+    if (ledG && ledGTxt) {
+      ledG.className = `led-bulb led-green ${isPresent ? 'on' : 'off'}`;
+      ledGTxt.textContent = isPresent ? 'Steady · Presence Detected' : 'Off · Room Empty';
+    }
+    const ledY = $('ledYellowDot');
+    const ledYTxt = $('ledYellowText');
+    if (ledY && ledYTxt) {
+      if (isRec) {
+        ledY.className = 'led-bulb led-yellow fast-blink';
+        ledYTxt.textContent = 'Fast Blink · Recording Audio';
+      } else if (hasWarning) {
+        ledY.className = 'led-bulb led-yellow on';
+        ledYTxt.textContent = 'Steady · Active Warning';
+      } else if (hasFault && espOnline) {
+        ledY.className = 'led-bulb led-yellow slow-blink';
+        ledYTxt.textContent = 'Slow Blink · Sensor Fault';
+      } else if (!espOnline) {
+        ledY.className = 'led-bulb led-yellow slow-blink';
+        ledYTxt.textContent = 'Slow Blink · Device Offline';
+      } else {
+        ledY.className = 'led-bulb led-yellow off';
+        ledYTxt.textContent = 'Off · System Normal';
+      }
+    }
+    const ledR = $('ledRedDot');
+    const ledRTxt = $('ledRedText');
+    if (ledR && ledRTxt) {
+      ledR.className = `led-bulb led-red ${st.sos_active ? 'fast-blink' : 'off'}`;
+      ledRTxt.textContent = st.sos_active ? 'Fast Blink · SOS ACTIVE' : 'Off · No SOS';
+    }
+
+    // Adaptive Sound Monitor (Patent Section 5.5)
+    const liveDb = Number(st.sound_dbfs ?? -120);
+    const baseDb = Number(st.sound_baseline_dbfs ?? -65);
+    const threshDb = Number(st.sound_threshold_dbfs ?? Math.max(baseDb + 20, -50));
+    if ($('soundLiveVal')) $('soundLiveVal').textContent = liveDb > -119 ? `${liveDb.toFixed(1)} dBFS` : '-- dBFS';
+    if ($('soundBaseVal')) $('soundBaseVal').textContent = baseDb > -119 ? `${baseDb.toFixed(1)} dBFS` : '-- dBFS';
+    if ($('soundThreshVal')) $('soundThreshVal').textContent = `${threshDb.toFixed(1)} dBFS`;
+
+    const clampPct = (db) => Math.max(0, Math.min(100, ((db + 90) / 90) * 100));
+    if ($('dbMeterFill')) $('dbMeterFill').style.width = `${liveDb > -119 ? clampPct(liveDb).toFixed(1) : 0}%`;
+    if ($('dbThreshMarker')) $('dbThreshMarker').style.left = `${clampPct(threshDb).toFixed(1)}%`;
+
+    const mutedUntilMs = st.sound_muted_until ? Date.parse(st.sound_muted_until) : 0;
+    const isMuted = mutedUntilMs > Date.now();
+    const soundPill = $('soundAlertPill');
+    if (soundPill) {
+      if (st.sound_alert) {
+        soundPill.textContent = 'LOUD SOUND';
+        soundPill.className = 'pill pill-warn pill-sm';
+      } else if (isMuted) {
+        soundPill.textContent = 'Muted';
+        soundPill.className = 'pill pill-subtle pill-sm';
+      } else {
+        soundPill.textContent = 'Normal';
+        soundPill.className = 'pill pill-ok pill-sm';
+      }
+    }
+    if ($('soundMuteStatus')) {
+      if (isMuted) {
+        const minsLeft = Math.max(1, Math.ceil((mutedUntilMs - Date.now()) / 60000));
+        $('soundMuteStatus').textContent = `Sound alerts muted (${minsLeft}m left) · SOS & heat stay active`;
+      } else {
+        $('soundMuteStatus').textContent = 'Sound alerts active';
+      }
+    }
+    if ($('unmuteBtn')) $('unmuteBtn').classList.toggle('hidden', !isMuted);
+
+    // Environment & System Health (Patent Section 5.9)
+    const tempC = Number(st.temperature_c ?? 0);
+    const tempLevel = st.temperature_alert || (tempC >= 50 ? 2 : tempC >= 35 ? 1 : 0);
+    $('tempVal').textContent = st.bmp_available ? `${tempC.toFixed(1)} °C` : 'N/A';
+    if ($('pressureVal')) {
+      $('pressureVal').textContent = st.bmp_available && st.pressure_hpa > 0
+        ? `${Number(st.pressure_hpa).toFixed(1)} hPa`
+        : 'N/A';
+    }
+    const tempPill = $('tempStatusPill');
+    if (tempPill) {
+      if (!st.bmp_available) {
+        tempPill.textContent = 'BMP280 N/A';
+        tempPill.className = 'pill pill-neutral pill-sm';
+      } else if (tempLevel >= 2) {
+        tempPill.textContent = 'CRITICAL ≥50°C';
+        tempPill.className = 'pill pill-danger pill-sm';
+      } else if (tempLevel === 1) {
+        tempPill.textContent = 'HIGH ≥35°C';
+        tempPill.className = 'pill pill-warn pill-sm';
+      } else {
+        tempPill.textContent = 'Normal';
+        tempPill.className = 'pill pill-ok pill-sm';
+      }
+    }
+    if ($('micStatusVal')) {
+      $('micStatusVal').textContent = st.mic_ready ? (st.mic_calibrated ? 'Ready' : 'Calibrating') : (espOnline ? 'Standby' : '--');
+    }
+    if ($('wifiRssiVal')) {
+      $('wifiRssiVal').textContent = st.wifi_rssi && st.wifi_rssi < 0 ? `${st.wifi_rssi} dBm` : (espOnline ? 'Connected' : '--');
+    }
+    $('ramQueueVal').textContent = `${st.ram_queue_pending || 0}/16`;
+
     const isUnknownZone = !st.current_zone || st.current_zone === 'unknown' || st.current_zone === 'none';
-    $('currentZoneText').textContent = isUnknownZone ? 'Unassigned' : (st.current_zone_name || zoneLabel(st.current_zone));
-    const distStr = st.distance_valid ? `~${st.last_distance_cm} cm` : '--';
-    $('distanceText').textContent = distStr;
+    if ($('currentZoneText')) $('currentZoneText').textContent = isUnknownZone ? 'Unassigned' : (st.current_zone_name || zoneLabel(st.current_zone));
+    if ($('distanceText')) $('distanceText').textContent = st.distance_valid ? `~${st.last_distance_cm} cm` : '--';
     const settingsDistEl = $('settingsLiveDist');
     if (settingsDistEl) {
       settingsDistEl.textContent = st.distance_valid
         ? `~${st.last_distance_cm} cm (${Number(st.last_distance_m).toFixed(2)} m)`
-        : 'Unavailable';
+        : 'Digital OUT1 Mode (Distance not used)';
     }
 
-    renderLiveDurations();
-    $('confidenceVal').textContent = st.distance_valid ? `${st.confidence}%` : '--';
+    const uartSec = $('uartZoneSection');
+    if (uartSec) uartSec.classList.toggle('hidden', !st.distance_valid);
 
-    $('tempVal').textContent = st.bmp_available ? `${Number(st.temperature_c).toFixed(1)} °C` : 'N/A';
+    renderLiveDurations();
+    if ($('confidenceVal')) $('confidenceVal').textContent = st.distance_valid ? `${st.confidence}%` : '--';
     $('humidityVal').textContent = st.bmp_available
       ? (st.humidity_available ? `${Number(st.humidity_pct).toFixed(1)} %` : 'N/A')
       : 'N/A';
-    $('ramQueueVal').textContent = `${st.ram_queue_pending} pending`;
     renderAudioUi();
 
     // Live radial distance meter scaled smartly to configured zones + headroom
@@ -378,7 +513,19 @@
       sensor_offline: { text: 'Radar sensor offline', dot: 'ev-dot-bad' },
       sensor_error: { text: 'Radar sensor fault', dot: 'ev-dot-bad' },
       device_online: { text: 'Device connected', dot: 'ev-dot-ok' },
-      device_offline: { text: 'Device offline', dot: 'ev-dot-bad' }
+      device_offline: { text: 'Device offline', dot: 'ev-dot-bad' },
+      sos_triggered: { text: 'SOS Emergency Triggered', dot: 'ev-dot-bad' },
+      sos_acknowledged: { text: 'SOS Acknowledged by Caregiver', dot: 'ev-dot-ok' },
+      sos_cleared: { text: 'SOS Cleared Locally', dot: 'ev-dot-ok' },
+      loud_sound_detected: { text: 'Sustained Loud Sound Detected', dot: 'ev-dot-warn' },
+      temperature_warning: { text: 'High Room Temperature (≥35°C)', dot: 'ev-dot-warn' },
+      temperature_critical: { text: 'CRITICAL Temp / Fire Risk (≥50°C)', dot: 'ev-dot-bad' },
+      temperature_rapid_rise: { text: 'Rapid Temperature Rise (+4°C/min)', dot: 'ev-dot-warn' },
+      temperature_normal: { text: 'Temperature Back to Normal', dot: 'ev-dot-ok' },
+      sensor_fault: { text: 'Hardware Sensor Fault', dot: 'ev-dot-bad' },
+      sensor_recovered: { text: 'Sensor Recovered', dot: 'ev-dot-ok' },
+      sound_muted: { text: 'Sound Alerts Muted', dot: 'ev-dot-muted' },
+      sound_unmuted: { text: 'Sound Alerts Resumed', dot: 'ev-dot-ok' }
     };
     return map[ev.event_type] || { text: ev.event_type, dot: 'ev-dot-muted' };
   }
@@ -428,25 +575,42 @@
       box.innerHTML = list.map((r) => {
         const tgBadge = r.telegram_sent
           ? '<span class="pill pill-ok pill-sm">Sent to Telegram</span>'
-          : `<span class="pill pill-warn pill-sm" title="${escapeHtml(r.telegram_error || '')}">Saved in DB</span>`;
-        const src = r.trigger_source === 'device_sos' ? 'Device SOS' : 'Web SOS';
+          : `<span class="pill pill-warn pill-sm" title="${escapeHtml(r.telegram_error || '')}">Temporary Clip</span>`;
+        const src = r.trigger_source === 'device_sos'
+          ? 'Device SOS'
+          : r.trigger_source === 'loud_sound'
+            ? 'Sustained Loud Sound'
+            : 'Caregiver SOS';
         const kb = Math.max(1, Math.round((r.byte_size || 0) / 1024));
+        let ttlText = '';
+        if (r.expires_at) {
+          const minsLeft = Math.max(0, Math.ceil((Date.parse(r.expires_at) - Date.now()) / 60000));
+          ttlText = minsLeft > 0 ? ` · Auto-deletes in ${minsLeft}m` : ' · Expiring';
+        }
         return `
           <div class="sos-rec-item">
             <div class="sos-rec-top">
               <div>
                 <strong>${escapeHtml(src)} · ${r.duration_sec}s</strong>
-                <span class="muted small"> · ${fmtTime(r.started_at)} · ${kb} KB (Noise-Filtered)</span>
+                <span class="muted small"> · ${fmtTime(r.started_at)} · ${kb} KB${ttlText}</span>
               </div>
               <div style="display:flex;gap:6px;align-items:center">
                 ${tgBadge}
-                <a class="btn btn-ghost btn-sm" href="/api/dashboard/sos-recordings/${r.id}/audio" download="sos-${r.id}.wav">WAV</a>
+                <a class="btn btn-ghost btn-sm" href="/api/dashboard/sos-recordings/${r.id}/audio" download="clip-${r.id}.wav">WAV</a>
+                <button class="btn btn-danger btn-xs del-rec-btn" data-rec-id="${r.id}" type="button">Delete</button>
               </div>
             </div>
             <audio class="sos-rec-audio" controls preload="none" src="/api/dashboard/sos-recordings/${r.id}/audio"></audio>
           </div>
         `;
       }).join('');
+      box.querySelectorAll('.del-rec-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const id = btn.getAttribute('data-rec-id');
+          await api(`/api/dashboard/sos-recordings/${id}`, { method: 'DELETE' }).catch(() => {});
+          refreshSosRecordings().catch(() => {});
+        });
+      });
     } catch {
       box.innerHTML = '<div class="muted small">Unable to load SOS recordings.</div>';
     }
@@ -540,6 +704,9 @@
       `;
       barsEl.appendChild(row);
     }
+
+    const hasZoneActivity = (stats.zones || []).some((z) => z.visit_count > 0 || z.total_duration_sec > 0);
+    if ($('zoneStatsCard')) $('zoneStatsCard').classList.toggle('hidden', !hasZoneActivity);
 
     const zTable = $('zoneStatsTable');
     zTable.innerHTML = stats.zones.map((z) => `
@@ -1092,6 +1259,33 @@
   });
 
   $('refreshSosRecBtn')?.addEventListener('click', () => refreshSosRecordings().catch(() => {}));
+
+  const doAckSos = async () => {
+    try {
+      await api('/api/dashboard/sos/ack', { method: 'POST' });
+      await refreshOverview();
+    } catch {}
+  };
+  $('bannerAckBtn')?.addEventListener('click', doAckSos);
+  $('heroAckBtn')?.addEventListener('click', doAckSos);
+  $('heroSosBtn')?.addEventListener('click', async () => {
+    try {
+      await api('/api/dashboard/sos/trigger', { method: 'POST' });
+      await refreshOverview();
+    } catch {}
+  });
+  $('mute15Btn')?.addEventListener('click', async () => {
+    await api('/api/dashboard/sound/mute', { method: 'POST', body: JSON.stringify({ minutes: 15 }) }).catch(() => {});
+    refreshOverview().catch(() => {});
+  });
+  $('mute60Btn')?.addEventListener('click', async () => {
+    await api('/api/dashboard/sound/mute', { method: 'POST', body: JSON.stringify({ minutes: 60 }) }).catch(() => {});
+    refreshOverview().catch(() => {});
+  });
+  $('unmuteBtn')?.addEventListener('click', async () => {
+    await api('/api/dashboard/sound/mute', { method: 'POST', body: JSON.stringify({ minutes: 0 }) }).catch(() => {});
+    refreshOverview().catch(() => {});
+  });
 
   $('eventDateFilter').addEventListener('change', () => refreshEvents().catch(() => {}));
   $('eventTypeFilter').addEventListener('change', () => refreshEvents().catch(() => {}));

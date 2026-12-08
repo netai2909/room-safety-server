@@ -347,3 +347,104 @@ test('SOS Trigger Records Clean Filtered WAV, Saves to DB, and Sends to Telegram
   assert.equal(wavBuf.subarray(0, 4).toString('ascii'), 'RIFF');
   assert.equal(wavBuf.subarray(8, 12).toString('ascii'), 'WAVE');
 });
+
+
+test('Patent Telemetry, Caregiver SOS Ack, Sound Mute, Device Commands, and Clip Deletion', async (t) => {
+  const srv = await startTestServer();
+  t.after(() => srv.shutdown());
+
+  const devHeaders = {
+    'Content-Type': 'application/json',
+    'X-Device-Id': 'esp32-room-01',
+    'Authorization': 'Bearer test-device-secret-xyz'
+  };
+
+  const loginRes = await fetch(`${srv.baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'test-password-123' })
+  });
+  const cookieHeader = loginRes.headers.get('set-cookie').split(';')[0];
+  const userHeaders = { 'Content-Type': 'application/json', Cookie: cookieHeader };
+
+  // 1. Ingest patent event with uptime timestamp -> normalized to ISO
+  const evRes = await fetch(`${srv.baseUrl}/api/devices/events`, {
+    method: 'POST',
+    headers: devHeaders,
+    body: JSON.stringify({
+      seq: 101,
+      event_type: 'loud_sound_detected',
+      presence_state: 'PRESENT',
+      timestamp: 'uptime:42000'
+    })
+  });
+  assert.equal(evRes.status, 200);
+
+  const listEvRes = await fetch(`${srv.baseUrl}/api/dashboard/events?type=loud_sound_detected`, { headers: userHeaders });
+  const listEv = await listEvRes.json();
+  assert.equal(listEv.events.length, 1);
+  assert.ok(!listEv.events[0].event_timestamp.startsWith('uptime:'), 'event_timestamp should be normalized to ISO');
+
+  // 2. Push patent telemetry state
+  const stRes = await fetch(`${srv.baseUrl}/api/devices/state`, {
+    method: 'POST',
+    headers: devHeaders,
+    body: JSON.stringify({
+      presence_state: 'PRESENT',
+      sensor_status: 'ONLINE',
+      bmp_available: true,
+      temperature_c: 36.2,
+      pressure_hpa: 1012.4,
+      temperature_alert: 1,
+      mic_ready: true,
+      mic_calibrated: true,
+      sound_dbfs: -32.5,
+      sound_baseline_dbfs: -58.0,
+      sound_threshold_dbfs: -38.0,
+      sound_alert: true,
+      sos_active: true,
+      wifi_rssi: -54
+    })
+  });
+  assert.equal(stRes.status, 200);
+
+  // 3. Caregiver acknowledges SOS & mutes sound alerts for 15 minutes
+  const ackRes = await fetch(`${srv.baseUrl}/api/dashboard/sos/ack`, { method: 'POST', headers: userHeaders });
+  assert.equal(ackRes.status, 200);
+  const ackJson = await ackRes.json();
+  assert.equal(ackJson.state.sos_active, 0);
+  assert.ok(ackJson.state.last_sos_ack.includes('admin'));
+
+  const muteRes = await fetch(`${srv.baseUrl}/api/dashboard/sound/mute`, {
+    method: 'POST',
+    headers: userHeaders,
+    body: JSON.stringify({ minutes: 15 })
+  });
+  assert.equal(muteRes.status, 200);
+  const muteJson = await muteRes.json();
+  assert.ok(muteJson.muted_until);
+
+  // 4. Device polls /api/devices/commands and receives cleared SOS + mute state
+  const cmdRes = await fetch(`${srv.baseUrl}/api/devices/commands`, { headers: devHeaders });
+  assert.equal(cmdRes.status, 200);
+  const cmdJson = await cmdRes.json();
+  assert.equal(cmdJson.sos_active, false);
+  assert.ok(cmdJson.sound_muted_until);
+
+  // 5. Insert a temporary clip and verify DELETE removes it
+  const ins = await srv.db.run(`
+    INSERT INTO sos_recordings (
+      device_id, trigger_source, started_at, completed_at, duration_sec,
+      sample_rate, mime_type, byte_size, filtered, telegram_sent, expires_at, audio_data
+    ) VALUES ('esp32-room-01', 'loud_sound', '2026-12-08T10:00:00Z', '2026-12-08T10:00:15Z', 15, 16000, 'audio/wav', 4, 1, 1, '2099-01-01T00:00:00Z', ?)
+  `, Buffer.from([1, 2, 3, 4]));
+  const recId = Number(ins.lastInsertRowid);
+
+  const delRes = await fetch(`${srv.baseUrl}/api/dashboard/sos-recordings/${recId}`, {
+    method: 'DELETE',
+    headers: userHeaders
+  });
+  assert.equal(delRes.status, 200);
+  const delJson = await delRes.json();
+  assert.equal(delJson.deleted, true);
+});

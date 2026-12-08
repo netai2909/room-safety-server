@@ -7,7 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <title>Room Safety</title>
+  <title>Room Safety — Privacy-Preserving Elderly Care</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%234f46e5'/%3E%3Cstop offset='100%25' stop-color='%23059669'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='%23eef2ff'/%3E%3Cpath d='M16 4L6 8.5v7c0 6.2 4.3 11.9 10 13.5 5.7-1.6 10-7.3 10-13.5v-7L16 4z' fill='none' stroke='url(%23g)' stroke-width='2.2'/%3E%3Ccircle cx='16' cy='15' r='3' fill='%23059669'/%3E%3Cpath d='M11.5 15a4.5 4.5 0 0 1 9 0' fill='none' stroke='%234f46e5' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -37,12 +37,12 @@
         </div>
         <div>
           <div class="login-title">Room Safety</div>
-          <div class="login-sub">Privacy-First Radar &amp; Live Monitor</div>
+          <div class="login-sub">Privacy-Preserving Elderly Care Monitor</div>
         </div>
       </div>
       <form id="loginForm" class="stack-form">
         <label>
-          <span>Username</span>
+          <span>Caregiver Username</span>
           <input id="loginUsername" type="text" autocomplete="username" value="admin" required>
         </label>
         <label>
@@ -50,16 +50,16 @@
           <input id="loginPassword" type="password" autocomplete="current-password" placeholder="Enter password" required>
         </label>
         <div id="loginError" class="alert-error hidden"></div>
-        <button type="submit" class="btn btn-primary btn-full">Sign In</button>
+        <button type="submit" class="btn btn-primary btn-full">Sign In to Caregiver Console</button>
       </form>
-      <p class="hint">Local session · No audio or raw radar data stored to flash.</p>
+      <p class="hint">Camera-free radar presence &amp; adaptive sound monitoring · Event-triggered temporary clips only.</p>
     </div>
   </div>
 
   <!-- Main App -->
   <div id="appView" class="app-shell hidden">
 
-    <!-- Clean App Header -->
+    <!-- Top Navigation Bar -->
     <header class="topbar">
       <div class="topbar-inner">
         <div class="topbar-left">
@@ -77,8 +77,11 @@
             </svg>
           </div>
           <div class="brand-text">
-            <div class="topbar-title">Room Safety</div>
-            <div class="topbar-sub" id="deviceSubtitle">Monitored Room</div>
+            <div class="topbar-title">
+              <span>Room Safety</span>
+              <span class="privacy-chip">Camera-Free</span>
+            </div>
+            <div class="topbar-sub" id="deviceSubtitle">Monitored Room (ESP32 + LD2420)</div>
           </div>
         </div>
         <div class="topbar-right">
@@ -94,10 +97,16 @@
       </div>
     </header>
 
-    <!-- SOS Banner -->
+    <!-- SOS Emergency Banner -->
     <div id="sosBanner" class="sos-banner hidden">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-      <span><strong>SOS ACTIVE</strong> — Check the monitored room immediately.</span>
+      <div class="sos-banner-left">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        <div>
+          <strong>SOS ASSISTANCE REQUESTED</strong>
+          <span id="sosBannerMeta" class="sos-banner-meta">Check the monitored room immediately.</span>
+        </div>
+      </div>
+      <button id="bannerAckBtn" class="btn btn-ack" type="button">Acknowledge SOS</button>
     </div>
 
     <!-- Page Content -->
@@ -106,128 +115,232 @@
       <!-- PAGE: LIVE MONITOR -->
       <section id="tab-live" class="page active">
 
-        <!-- Hero Presence Card -->
+        <!-- Hero Occupancy & SOS Card -->
         <div id="heroCard" class="hero-card hero-unknown">
-          <div class="hero-eyebrow">Room Occupancy</div>
-          <div id="presenceBadge" class="presence-state state-unknown">UNKNOWN</div>
-          <div id="absenceStageText" class="hero-sub">Initializing presence engine</div>
+          <div class="hero-top-row">
+            <div>
+              <div class="hero-eyebrow">HLK-LD2420 Radar Presence</div>
+              <div id="presenceBadge" class="presence-state state-unknown">UNKNOWN</div>
+              <div id="absenceStageText" class="hero-sub">Initializing presence engine</div>
+            </div>
+            <div class="hero-actions">
+              <button id="heroSosBtn" class="btn btn-danger btn-sm" type="button">Trigger SOS</button>
+              <button id="heroAckBtn" class="btn btn-ok btn-sm hidden" type="button">Acknowledge SOS</button>
+            </div>
+          </div>
           <div class="hero-row">
             <div class="hero-metric">
-              <span class="metric-label">Current Zone</span>
-              <strong id="currentZoneText">Unknown</strong>
-            </div>
-            <div class="hero-metric">
-              <span class="metric-label">Distance</span>
-              <strong id="distanceText">--</strong>
-            </div>
-            <div class="hero-metric">
-              <span class="metric-label">Session</span>
+              <span class="metric-label">Current Duration</span>
               <strong id="sessionDurationVal">--</strong>
             </div>
+            <div class="hero-metric">
+              <span class="metric-label">Entries Today</span>
+              <strong id="visitsTodayVal">0</strong>
+            </div>
+            <div class="hero-metric">
+              <span class="metric-label">Absent Time</span>
+              <strong id="absenceDurationVal">0s</strong>
+            </div>
           </div>
+          <div id="lastAckLine" class="hero-ack-line hidden"></div>
         </div>
 
-        <!-- Live Distance Meter -->
+        <!-- Hardware LED Status Mirror (Patent Section 5.10) -->
         <div class="card">
           <div class="card-header-row">
-            <div class="card-label">Live Distance</div>
-            <span id="liveRadarDistLabel" class="pill pill-subtle pill-sm">Target: --</span>
+            <div class="card-label-icon">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+              <span>Local Hardware LED Mirror</span>
+            </div>
+            <span class="pill pill-subtle pill-sm">ESP32 GPIO 18 / 19 / 5</span>
           </div>
-          <div class="live-radar-wrap">
-            <div id="liveRadarBar" class="live-radar-track">
-              <div id="liveRadarMarker" class="live-radar-marker hidden"></div>
+          <div class="led-grid">
+            <div class="led-item">
+              <span id="ledGreenDot" class="led-bulb led-green off"></span>
+              <div class="led-info">
+                <strong>Green LED</strong>
+                <span id="ledGreenText" class="led-desc">Off · Room Empty</span>
+              </div>
             </div>
-            <div class="live-radar-labels">
-              <span>0 cm</span>
-              <span id="liveRadarMidLabel">150 cm</span>
-              <span id="liveRadarMaxLabel">300 cm</span>
+            <div class="led-item">
+              <span id="ledYellowDot" class="led-bulb led-yellow off"></span>
+              <div class="led-info">
+                <strong>Yellow LED</strong>
+                <span id="ledYellowText" class="led-desc">Off · Normal</span>
+              </div>
             </div>
-            <div id="liveRadarLegend" class="radar-legend"></div>
+            <div class="led-item">
+              <span id="ledRedDot" class="led-bulb led-red off"></span>
+              <div class="led-info">
+                <strong>Red LED</strong>
+                <span id="ledRedText" class="led-desc">Off · No SOS</span>
+              </div>
+            </div>
           </div>
         </div>
 
-        <!-- Zone Map -->
-        <div class="card">
-          <div class="card-label">Room Zones</div>
-          <div id="zoneMap" class="zone-stack"></div>
+        <!-- Two-Column Grid for Sound & Environment -->
+        <div class="dashboard-grid">
+          <!-- Adaptive Sound Monitoring (Patent Section 5.5) -->
+          <div class="card">
+            <div class="card-header-row">
+              <div class="card-label-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+                <span>Adaptive Sound Monitor</span>
+              </div>
+              <span id="soundAlertPill" class="pill pill-neutral pill-sm">Normal</span>
+            </div>
+
+            <div class="sound-metrics-row">
+              <div class="sound-stat">
+                <span class="tile-label">Live Level</span>
+                <strong id="soundLiveVal" class="sound-num">-- dBFS</strong>
+              </div>
+              <div class="sound-stat">
+                <span class="tile-label">Background</span>
+                <strong id="soundBaseVal" class="sound-num">-- dBFS</strong>
+              </div>
+              <div class="sound-stat">
+                <span class="tile-label">Threshold (+20dB)</span>
+                <strong id="soundThreshVal" class="sound-num">-- dBFS</strong>
+              </div>
+            </div>
+
+            <div class="db-meter-wrap">
+              <div class="db-meter-track">
+                <div id="dbMeterFill" class="db-meter-fill" style="width:0%"></div>
+                <div id="dbThreshMarker" class="db-thresh-marker" style="left:60%" title="Adaptive Threshold"></div>
+              </div>
+              <div class="db-meter-labels">
+                <span>-90 dBFS</span>
+                <span>-45 dBFS</span>
+                <span>0 dBFS</span>
+              </div>
+            </div>
+
+            <div class="mute-controls">
+              <span id="soundMuteStatus" class="hint-text">Sound alerts active</span>
+              <div class="mute-btns">
+                <button id="mute15Btn" class="btn btn-ghost btn-xs" type="button">Mute 15m</button>
+                <button id="mute60Btn" class="btn btn-ghost btn-xs" type="button">Mute 1h</button>
+                <button id="unmuteBtn" class="btn btn-primary btn-xs hidden" type="button">Unmute</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Environment & Device Health (Patent Section 5.9) -->
+          <div class="card">
+            <div class="card-header-row">
+              <div class="card-label-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
+                <span>Environment &amp; System Health</span>
+              </div>
+              <span id="tempStatusPill" class="pill pill-neutral pill-sm">Normal</span>
+            </div>
+
+            <div class="env-hero-row">
+              <div class="env-box">
+                <span class="tile-label">Temperature (BMP280)</span>
+                <strong id="tempVal" class="env-big">-- °C</strong>
+                <span class="hint-text">Warn ≥35°C · Crit ≥50°C</span>
+              </div>
+              <div class="env-box">
+                <span class="tile-label">Barometric Pressure</span>
+                <strong id="pressureVal" class="env-big">-- hPa</strong>
+                <span class="hint-text">Rapid rise limit: +4°C/min</span>
+              </div>
+            </div>
+
+            <div class="health-chips">
+              <div class="health-chip">
+                <span class="tile-label">Radar</span>
+                <strong id="sensorPill">--</strong>
+              </div>
+              <div class="health-chip">
+                <span class="tile-label">INMP441 Mic</span>
+                <strong id="micStatusVal">--</strong>
+              </div>
+              <div class="health-chip">
+                <span class="tile-label">Wi-Fi RSSI</span>
+                <strong id="wifiRssiVal">--</strong>
+              </div>
+              <div class="health-chip">
+                <span class="tile-label">RAM Queue</span>
+                <strong id="ramQueueVal">0/16</strong>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <!-- Quick Stats & Environment (Unified Grid) -->
-        <div class="info-tiles">
-          <div class="info-tile">
-            <div class="tile-icon tile-icon-blue">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        <!-- Optional UART Zone Telemetry (only visible if device sends valid distance) -->
+        <div id="uartZoneSection" class="hidden">
+          <div class="card">
+            <div class="card-header-row">
+              <div class="card-label">Optional Radar Distance &amp; Zones</div>
+              <span id="liveRadarDistLabel" class="pill pill-subtle pill-sm">Target: --</span>
             </div>
-            <span class="tile-label">In Zone</span>
-            <strong id="zoneDurationVal" class="tile-val">--</strong>
-          </div>
-          <div class="info-tile">
-            <div class="tile-icon tile-icon-amber">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            <div class="live-radar-wrap">
+              <div id="liveRadarBar" class="live-radar-track">
+                <div id="liveRadarMarker" class="live-radar-marker hidden"></div>
+              </div>
+              <div class="live-radar-labels">
+                <span>0 cm</span>
+                <span id="liveRadarMidLabel">150 cm</span>
+                <span id="liveRadarMaxLabel">300 cm</span>
+              </div>
+              <div id="liveRadarLegend" class="radar-legend"></div>
             </div>
-            <span class="tile-label">Absent</span>
-            <strong id="absenceDurationVal" class="tile-val">--</strong>
-          </div>
-          <div class="info-tile">
-            <div class="tile-icon tile-icon-emerald">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            <div id="zoneMap" class="zone-stack" style="margin-top:12px"></div>
+            <div class="uart-mini-row">
+              <span>Zone: <strong id="currentZoneText">Unknown</strong></span>
+              <span>In Zone: <strong id="zoneDurationVal">--</strong></span>
+              <span>Confidence: <strong id="confidenceVal">--</strong></span>
             </div>
-            <span class="tile-label">Confidence</span>
-            <strong id="confidenceVal" class="tile-val">--</strong>
-          </div>
-          <div class="info-tile">
-            <div class="tile-icon tile-icon-rose">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
-            </div>
-            <span class="tile-label">Temp</span>
-            <strong id="tempVal" class="tile-val">--</strong>
-          </div>
-          <div class="info-tile">
-            <div class="tile-icon tile-icon-cyan">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
-            </div>
-            <span class="tile-label">Radar</span>
-            <strong id="sensorPill" class="tile-val">--</strong>
-          </div>
-          <div class="info-tile">
-            <div class="tile-icon tile-icon-indigo">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
-            </div>
-            <span class="tile-label">RAM Queue</span>
-            <strong id="ramQueueVal" class="tile-val">--</strong>
           </div>
         </div>
         <span id="humidityVal" class="hidden">--</span>
 
-        <!-- Live Audio -->
+        <!-- Event-Triggered Audio Clips & Privacy Controls (Patent Section 5.7 & 5.11) -->
         <div class="card audio-card">
           <div class="card-header-row">
             <div class="card-label-icon">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
-              <span>Live Audio</span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <span>Event-Triggered Audio Capture</span>
             </div>
-            <span id="audioStatusPill" class="pill pill-neutral pill-sm">Offline</span>
+            <span id="audioStatusPill" class="pill pill-neutral pill-sm">Privacy Idle</span>
           </div>
-          <div class="audio-canvas-wrap">
-            <canvas id="audioCanvas" class="audio-canvas" width="600" height="72"></canvas>
-            <span id="audioIdleHint" class="audio-idle-hint">Tap Listen to stream live room audio</span>
-          </div>
-          <div class="audio-controls-simple">
-            <button id="audioToggleBtn" class="btn btn-primary audio-big-btn" type="button">Listen Live</button>
-            <button id="audioFilterBtn" class="btn btn-filter active audio-big-btn" type="button">Filter: ON</button>
-            <button id="audioMuteBtn" class="btn btn-ghost audio-big-btn" type="button" disabled>Mute</button>
-          </div>
+
+          <p class="hint-text" style="margin:0 0 12px">
+            Per patent design, audio is <strong>not</strong> continuously recorded. Short clips (30s SOS / 15s Loud Sound) are captured only on qualifying events and auto-deleted after 15 minutes.
+          </p>
+
           <div class="sos-rec-bar">
-            <button id="sosRecordBtn" class="btn btn-danger btn-sm" type="button">SOS Record (1 min)</button>
-            <span id="sosRecStatusText" class="hint-text">Auto-records 60s noise-filtered WAV on SOS &rarr; saves to DB &amp; Telegram</span>
+            <button id="sosRecordBtn" class="btn btn-danger btn-sm" type="button">Record SOS Clip (30s)</button>
+            <span id="sosRecStatusText" class="hint-text">Text alert is always sent before audio upload.</span>
           </div>
-          <div class="audio-vol-row">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="muted"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-            <input id="audioVolume" type="range" min="0" max="200" value="100">
-            <span id="audioVolLabel" class="vol-label">100%</span>
-            <span id="audioLiveDb" class="pill pill-neutral pill-sm">-- dBFS</span>
-          </div>
-          <div id="audioFilterHint" class="hint-text">260 Hz–3.3 kHz voice bandpass + adaptive noise gate active.</div>
+
+          <!-- Collapsible Live Audio Diagnostics -->
+          <details class="diag-details">
+            <summary class="diag-summary">Live Audio Diagnostics Stream (Optional Caregiver Check)</summary>
+            <div class="diag-body">
+              <div class="audio-canvas-wrap">
+                <canvas id="audioCanvas" class="audio-canvas" width="600" height="64"></canvas>
+                <span id="audioIdleHint" class="audio-idle-hint">Tap Listen Live for real-time audio check</span>
+              </div>
+              <div class="audio-controls-simple">
+                <button id="audioToggleBtn" class="btn btn-primary btn-sm audio-big-btn" type="button">Listen Live</button>
+                <button id="audioFilterBtn" class="btn btn-filter active btn-sm audio-big-btn" type="button">Filter: ON</button>
+                <button id="audioMuteBtn" class="btn btn-ghost btn-sm audio-big-btn" type="button" disabled>Mute</button>
+              </div>
+              <div class="audio-vol-row">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="muted"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                <input id="audioVolume" type="range" min="0" max="200" value="100">
+                <span id="audioVolLabel" class="vol-label">100%</span>
+                <span id="audioLiveDb" class="pill pill-neutral pill-sm">-- dBFS</span>
+              </div>
+              <div id="audioFilterHint" class="hint-text">260 Hz–3.3 kHz voice bandpass + adaptive noise gate active.</div>
+            </div>
+          </details>
         </div>
 
         <div class="page-footer-spacer"></div>
@@ -237,7 +350,7 @@
       <section id="tab-activity" class="page">
         <div class="card">
           <div class="card-header-row">
-            <div class="card-label">SOS Audio Recordings</div>
+            <div class="card-label">Temporary Event Audio Clips (15-min TTL)</div>
             <button id="refreshSosRecBtn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
           </div>
           <div id="sosRecordingsList" class="sos-rec-list"></div>
@@ -245,7 +358,7 @@
 
         <div class="card">
           <div class="card-header-row">
-            <div class="card-label">Activity Log</div>
+            <div class="card-label">Caregiver Alert &amp; Event Log</div>
             <button id="refreshEventsBtn" class="btn btn-ghost btn-sm" type="button">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
               <span>Refresh</span>
@@ -260,10 +373,17 @@
               <span>Event Type</span>
               <select id="eventTypeFilter" class="input-sm">
                 <option value="">All Events</option>
-                <option value="person_entered">Entry</option>
-                <option value="person_left">Exit</option>
-                <option value="zone_changed">Zone Change</option>
-                <option value="temporary_absence_started">Temp Absent</option>
+                <option value="sos_triggered">SOS Triggered</option>
+                <option value="sos_acknowledged">SOS Acknowledged</option>
+                <option value="loud_sound_detected">Sustained Loud Sound</option>
+                <option value="temperature_warning">High Temp Warning</option>
+                <option value="temperature_critical">Critical Temp (Fire Risk)</option>
+                <option value="temperature_rapid_rise">Rapid Temp Rise</option>
+                <option value="sound_muted">Sound Muted</option>
+                <option value="sound_unmuted">Sound Unmuted</option>
+                <option value="person_entered">Room Occupied</option>
+                <option value="person_left">Room Vacant</option>
+                <option value="sensor_fault">Sensor Fault</option>
                 <option value="sensor_online">Sensor Online</option>
                 <option value="sensor_offline">Sensor Offline</option>
               </select>
@@ -276,7 +396,6 @@
 
       <!-- PAGE: STATS -->
       <section id="tab-stats" class="page">
-        <!-- KPI Row -->
         <div class="kpi-row">
           <div class="kpi-card">
             <span class="metric-label">Room Time</span>
@@ -304,10 +423,9 @@
           </div>
         </div>
 
-        <!-- Activity Chart -->
         <div class="card">
           <div class="stats-toolbar">
-            <div class="card-label" id="timelineChartTitle" style="margin:0">Hourly Room Activity</div>
+            <div class="card-label" id="timelineChartTitle" style="margin:0">Hourly Room Occupancy</div>
             <div class="stats-controls">
               <div class="segmented">
                 <button id="rangeDailyBtn" class="seg-btn active" type="button">Today</button>
@@ -319,35 +437,8 @@
           <div id="activityChart" class="chart-box"></div>
         </div>
 
-        <!-- Zone Bars -->
         <div class="card">
-          <div class="card-label">Time by Zone</div>
-          <div id="zoneBars" class="zone-bars"></div>
-        </div>
-
-        <!-- Zone Table -->
-        <div class="card">
-          <div class="card-label">Zone Duration Details</div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Zone</th>
-                  <th class="num">Total</th>
-                  <th class="num">Visits</th>
-                  <th class="num">Avg</th>
-                  <th class="num">Longest</th>
-                  <th class="num">Last</th>
-                </tr>
-              </thead>
-              <tbody id="zoneStatsTable"></tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- Session History -->
-        <div class="card">
-          <div class="card-label">Session History</div>
+          <div class="card-label">Occupancy Session History</div>
           <div class="table-wrap">
             <table>
               <thead>
@@ -364,38 +455,54 @@
           </div>
         </div>
 
+        <div id="zoneStatsCard" class="card hidden">
+          <div class="card-label">Time by Zone (UART Mode)</div>
+          <div id="zoneBars" class="zone-bars"></div>
+          <div class="table-wrap" style="margin-top:12px">
+            <table>
+              <thead>
+                <tr>
+                  <th>Zone</th>
+                  <th class="num">Total</th>
+                  <th class="num">Visits</th>
+                  <th class="num">Avg</th>
+                  <th class="num">Longest</th>
+                  <th class="num">Last</th>
+                </tr>
+              </thead>
+              <tbody id="zoneStatsTable"></tbody>
+            </table>
+          </div>
+        </div>
+
         <div class="page-footer-spacer"></div>
       </section>
 
-      <!-- PAGE: SETTINGS -->
+      <!-- PAGE: SETTINGS & PATENT INFO -->
       <section id="tab-config" class="page">
-        <!-- Zone Calibration -->
+
+        <!-- Patent Architecture & Hardware Pinout -->
         <div class="card">
           <div class="card-header-row">
-            <div class="card-label">Zone Calibration</div>
-            <button id="addZoneBtn" class="btn btn-ghost btn-sm" type="button">+ Add Zone</button>
+            <div class="card-label">Patent System Architecture &amp; Pinout</div>
+            <span class="pill pill-subtle pill-sm">ESP32-WROOM-32</span>
           </div>
-          <p class="muted small" style="margin:0 0 12px">Set radial distance ranges (0–1200 cm). Changes sync to your sensor automatically.</p>
-          <div id="zoneRuler" class="zone-ruler"></div>
-          <div class="ruler-ticks">
-            <span>0 cm</span>
-            <span id="rulerMidTick">150 cm</span>
-            <span id="rulerMaxTick">300 cm</span>
-          </div>
-          <div id="zoneConfigList" class="zone-editor-list"></div>
-          <div id="zoneConfigMsg" class="status-msg hidden"></div>
-          <div class="actions-row">
-            <button id="saveZonesBtn" class="btn btn-primary" type="button">Save &amp; Sync Zones</button>
-          </div>
-          <div class="info-note">
-            <strong>Live Distance:</strong> <span id="settingsLiveDist">--</span> — Stand in each spot to measure its distance before saving.
+          <div class="spec-grid">
+            <div class="spec-item"><span>Presence Radar</span><strong>HLK-LD2420 OUT1 · GPIO 27</strong></div>
+            <div class="spec-item"><span>Digital Mic (I2S)</span><strong>INMP441 · SCK 26, WS 25, SD 33</strong></div>
+            <div class="spec-item"><span>Temp / Pressure</span><strong>BMP280 I2C · SDA 21, SCL 23</strong></div>
+            <div class="spec-item"><span>Manual SOS</span><strong>Push Button · GPIO 4 (3s clear)</strong></div>
+            <div class="spec-item"><span>Status LEDs</span><strong>Green 18 · Yellow 19 · Red 5</strong></div>
+            <div class="spec-item"><span>Sound Analysis</span><strong>16 kHz · +20 dB margin · 3s confirm</strong></div>
+            <div class="spec-item"><span>Temp Thresholds</span><strong>Warn 35 °C · Crit 50 °C · +4 °C/min</strong></div>
+            <div class="spec-item"><span>Audio Privacy</span><strong>30s SOS / 15s Sound · 15m TTL</strong></div>
           </div>
         </div>
 
         <!-- Tracking Settings -->
         <div class="card">
           <div class="card-header-row">
-            <div class="card-label">Tracking Settings</div>
+            <div class="card-label">Presence &amp; Telemetry Settings</div>
             <span id="configVersionBadge" class="pill pill-subtle pill-sm">Config v1</span>
           </div>
           <form id="trackingForm" class="stack-form">
@@ -405,7 +512,7 @@
                 <input id="setPresenceConf" type="number" min="1" max="60" required>
               </label>
               <label>
-                <span>Absence Confirm <small>(sec)</small></span>
+                <span>Vacancy Delay <small>(sec)</small></span>
                 <input id="setAbsenceConf" type="number" min="3" max="1800" required>
               </label>
               <label>
@@ -434,6 +541,42 @@
               <button type="submit" class="btn btn-primary">Save &amp; Sync Settings</button>
             </div>
           </form>
+        </div>
+
+        <!-- Optional UART Zone Calibration (Collapsed by default per Patent Section 5.4) -->
+        <details class="card diag-details">
+          <summary class="diag-summary" style="font-weight:700;font-size:0.95rem">Advanced: Optional Radar Zone Calibration (UART Mode)</summary>
+          <div style="margin-top:12px">
+            <div class="card-header-row">
+              <span class="muted small">Not used in digital OUT1 prototype; enable only if HLK-LD2420 UART distance is active.</span>
+              <button id="addZoneBtn" class="btn btn-ghost btn-sm" type="button">+ Add Zone</button>
+            </div>
+            <div id="zoneRuler" class="zone-ruler"></div>
+            <div class="ruler-ticks">
+              <span>0 cm</span>
+              <span id="rulerMidTick">150 cm</span>
+              <span id="rulerMaxTick">300 cm</span>
+            </div>
+            <div id="zoneConfigList" class="zone-editor-list"></div>
+            <div id="zoneConfigMsg" class="status-msg hidden"></div>
+            <div class="actions-row">
+              <button id="saveZonesBtn" class="btn btn-primary" type="button">Save &amp; Sync Zones</button>
+            </div>
+            <div class="info-note">
+              <strong>Live Distance:</strong> <span id="settingsLiveDist">--</span>
+            </div>
+          </div>
+        </details>
+
+        <!-- Patent Submission Attribution -->
+        <div class="card patent-credit-card">
+          <div class="card-label">Patent Submission Details</div>
+          <p class="patent-title-text">Privacy-Preserving Room Safety and Assistance System for Elderly Care Using Radar-Based Presence Sensing, Adaptive Sound Monitoring, Event-Triggered Audio Capture and Caregiver Messaging Alerts</p>
+          <div class="credit-meta">
+            <div><strong>Institution:</strong> JIS College of Engineering · Dept. of ECE</div>
+            <div><strong>Mentor Teacher:</strong> Madhura Chakraborty</div>
+            <div><strong>Student Team:</strong> Mohendra Dey, Pralay Haldar, Patel Prashant, Poulami Singha, Moupiya Chakraborty, Netai Chand Samanta</div>
+          </div>
         </div>
 
         <div class="page-footer-spacer"></div>

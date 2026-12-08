@@ -951,3 +951,320 @@ th { color: var(--muted); font-weight: 600; font-size: 0.73rem; }
   .info-tiles { grid-template-columns: repeat(6, 1fr); }
   .bottom-nav-item { font-size: 0.75rem; }
 }
+
+
+/* ===== PATENT-ALIGNED CAREGIVER UI ENHANCEMENTS ===== */
+.privacy-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  margin-left: 6px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+  vertical-align: middle;
+}
+
+.sos-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.sos-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sos-banner-meta {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 500;
+  opacity: 0.92;
+}
+.btn-ack {
+  background: #ffffff;
+  color: #be123c;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  font-weight: 700;
+  padding: 8px 14px;
+  border-radius: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn-ack:hover { background: #fff1f2; }
+
+.hero-top-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.hero-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.btn-ok {
+  background: #059669;
+  color: #ffffff;
+  border: 1px solid #047857;
+}
+.btn-ok:hover { background: #047857; }
+.btn-xs {
+  padding: 5px 10px;
+  font-size: 0.74rem;
+  min-height: 30px;
+  border-radius: 8px;
+}
+.hero-ack-line {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 0.78rem;
+  color: var(--ok-light);
+  font-weight: 600;
+}
+
+/* ===== HARDWARE LED STATUS MIRROR ===== */
+.led-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.led-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.led-bulb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  transition: all 0.2s ease;
+}
+.led-bulb.off {
+  background: #cbd5e1;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.2);
+}
+.led-green.on {
+  background: #10b981;
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.75);
+}
+.led-yellow.on {
+  background: #f59e0b;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.75);
+}
+.led-yellow.slow-blink {
+  background: #f59e0b;
+  animation: ledBlink 1.1s infinite ease-in-out;
+}
+.led-yellow.fast-blink {
+  background: #f59e0b;
+  animation: ledBlink 0.3s infinite ease-in-out;
+}
+.led-red.fast-blink {
+  background: #e11d48;
+  animation: ledBlink 0.3s infinite ease-in-out;
+}
+@keyframes ledBlink {
+  0%, 49% { opacity: 1; box-shadow: 0 0 12px currentColor; }
+  50%, 100% { opacity: 0.2; box-shadow: none; }
+}
+.led-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.led-info strong { font-size: 0.8rem; color: var(--text); }
+.led-desc { font-size: 0.72rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ===== DASHBOARD 2-COL GRID ===== */
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+@media (min-width: 760px) {
+  .dashboard-grid { grid-template-columns: 1fr 1fr; }
+}
+
+/* ===== ADAPTIVE SOUND MONITOR ===== */
+.sound-metrics-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.sound-stat {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 10px;
+}
+.sound-num {
+  display: block;
+  font-size: 0.92rem;
+  font-weight: 700;
+  margin-top: 2px;
+}
+.db-meter-wrap { margin-bottom: 12px; }
+.db-meter-track {
+  position: relative;
+  height: 12px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: visible;
+}
+.db-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10b981 0%, #f59e0b 75%, #e11d48 100%);
+  transition: width 0.25s ease;
+}
+.db-thresh-marker {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 3px;
+  border-radius: 2px;
+  background: #0f172a;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9);
+}
+.db-meter-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.7rem;
+  color: var(--muted);
+  margin-top: 5px;
+}
+.mute-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.mute-btns { display: flex; gap: 6px; }
+
+/* ===== ENVIRONMENT & HEALTH ===== */
+.env-hero-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.env-box {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.env-big {
+  display: block;
+  font-size: 1.25rem;
+  font-weight: 800;
+  margin: 2px 0;
+  letter-spacing: -0.02em;
+}
+.health-chips {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+.health-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+}
+
+/* ===== COLLAPSIBLE DIAGNOSTICS & SPECS ===== */
+.diag-details {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: rgba(248, 250, 252, 0.7);
+}
+.diag-summary {
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text);
+  list-style: none;
+}
+.diag-summary::-webkit-details-marker { display: none; }
+.diag-body { margin-top: 12px; }
+
+.uart-mini-row {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.spec-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+}
+.spec-item {
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.spec-item span {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.spec-item strong {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--text);
+  margin-top: 2px;
+}
+
+.patent-credit-card {
+  background: linear-gradient(135deg, rgba(238, 242, 255, 0.85), rgba(236, 253, 245, 0.85));
+}
+.patent-title-text {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.45;
+  margin: 0 0 10px;
+}
+.credit-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+@media (max-width: 560px) {
+  .led-grid { grid-template-columns: 1fr; }
+}
