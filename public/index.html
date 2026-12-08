@@ -12,7 +12,6 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <!-- Ambient Background -->
   <div class="bg-ambient" aria-hidden="true">
     <div class="bg-orb bg-orb-1"></div>
     <div class="bg-orb bg-orb-2"></div>
@@ -50,16 +49,15 @@
           <input id="loginPassword" type="password" autocomplete="current-password" placeholder="Enter password" required>
         </label>
         <div id="loginError" class="alert-error hidden"></div>
-        <button type="submit" class="btn btn-primary btn-full">Sign In to Caregiver Console</button>
+        <button type="submit" class="btn btn-primary btn-full">Sign In</button>
       </form>
-      <p class="hint">Camera-free radar presence &amp; adaptive sound monitoring · Event-triggered temporary clips only.</p>
+      <p class="hint">Camera-free radar presence &amp; adaptive sound monitoring.</p>
     </div>
   </div>
 
   <!-- Main App -->
   <div id="appView" class="app-shell hidden">
 
-    <!-- Top Navigation Bar -->
     <header class="topbar">
       <div class="topbar-inner">
         <div class="topbar-left">
@@ -81,11 +79,11 @@
               <span>Room Safety</span>
               <span class="privacy-chip">Camera-Free</span>
             </div>
-            <div class="topbar-sub" id="deviceSubtitle">Monitored Room (ESP32 + LD2420)</div>
+            <div class="topbar-sub" id="deviceSubtitle">Monitored Room</div>
           </div>
         </div>
         <div class="topbar-right">
-          <div class="conn-pill" id="espPillWrap" title="Device &amp; WebSocket connection">
+          <div class="conn-pill" id="espPillWrap" title="Device connection">
             <span id="wsPill" class="status-dot dot-neutral"></span>
             <span id="espPill" class="conn-text">Connecting</span>
           </div>
@@ -109,19 +107,18 @@
       <button id="bannerAckBtn" class="btn btn-ack" type="button">Acknowledge SOS</button>
     </div>
 
-    <!-- Page Content -->
     <main class="pages">
 
       <!-- PAGE: LIVE MONITOR -->
       <section id="tab-live" class="page active">
 
-        <!-- Hero Occupancy & SOS Card -->
+        <!-- Hero Occupancy, Zone & SOS Card -->
         <div id="heroCard" class="hero-card hero-unknown">
           <div class="hero-top-row">
             <div>
               <div class="hero-eyebrow">HLK-LD2420 Radar Presence</div>
               <div id="presenceBadge" class="presence-state state-unknown">UNKNOWN</div>
-              <div id="absenceStageText" class="hero-sub">Initializing presence engine</div>
+              <div id="absenceStageText" class="hero-sub">Waiting for device telemetry</div>
             </div>
             <div class="hero-actions">
               <button id="heroSosBtn" class="btn btn-danger btn-sm" type="button">Trigger SOS</button>
@@ -130,29 +127,33 @@
           </div>
           <div class="hero-row">
             <div class="hero-metric">
-              <span class="metric-label">Current Duration</span>
+              <span class="metric-label">Zone</span>
+              <strong id="currentZoneText">--</strong>
+            </div>
+            <div class="hero-metric">
+              <span class="metric-label">Distance</span>
+              <strong id="distanceText">--</strong>
+            </div>
+            <div class="hero-metric">
+              <span class="metric-label">Duration</span>
               <strong id="sessionDurationVal">--</strong>
             </div>
             <div class="hero-metric">
               <span class="metric-label">Entries Today</span>
               <strong id="visitsTodayVal">0</strong>
             </div>
-            <div class="hero-metric">
-              <span class="metric-label">Absent Time</span>
-              <strong id="absenceDurationVal">0s</strong>
-            </div>
           </div>
           <div id="lastAckLine" class="hero-ack-line hidden"></div>
         </div>
 
-        <!-- Hardware LED Status Mirror (Patent Section 5.10) -->
+        <!-- Hardware LED Status Mirror -->
         <div class="card">
           <div class="card-header-row">
             <div class="card-label-icon">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
-              <span>Local Hardware LED Mirror</span>
+              <span>Device Status LEDs</span>
             </div>
-            <span class="pill pill-subtle pill-sm">ESP32 GPIO 18 / 19 / 5</span>
+            <span id="lastUpdateText" class="muted small">Updated: --</span>
           </div>
           <div class="led-grid">
             <div class="led-item">
@@ -179,9 +180,8 @@
           </div>
         </div>
 
-        <!-- Two-Column Grid for Sound & Environment -->
+        <!-- Sound & Environment Grid -->
         <div class="dashboard-grid">
-          <!-- Adaptive Sound Monitoring (Patent Section 5.5) -->
           <div class="card">
             <div class="card-header-row">
               <div class="card-label-icon">
@@ -193,7 +193,7 @@
 
             <div class="sound-metrics-row">
               <div class="sound-stat">
-                <span class="tile-label">Live Level</span>
+                <span class="tile-label">Live</span>
                 <strong id="soundLiveVal" class="sound-num">-- dBFS</strong>
               </div>
               <div class="sound-stat">
@@ -201,7 +201,7 @@
                 <strong id="soundBaseVal" class="sound-num">-- dBFS</strong>
               </div>
               <div class="sound-stat">
-                <span class="tile-label">Threshold (+20dB)</span>
+                <span class="tile-label">Threshold</span>
                 <strong id="soundThreshVal" class="sound-num">-- dBFS</strong>
               </div>
             </div>
@@ -228,26 +228,25 @@
             </div>
           </div>
 
-          <!-- Environment & Device Health (Patent Section 5.9) -->
           <div class="card">
             <div class="card-header-row">
               <div class="card-label-icon">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
-                <span>Environment &amp; System Health</span>
+                <span>Environment &amp; Health</span>
               </div>
               <span id="tempStatusPill" class="pill pill-neutral pill-sm">Normal</span>
             </div>
 
             <div class="env-hero-row">
               <div class="env-box">
-                <span class="tile-label">Temperature (BMP280)</span>
+                <span class="tile-label">Temperature</span>
                 <strong id="tempVal" class="env-big">-- °C</strong>
                 <span class="hint-text">Warn ≥35°C · Crit ≥50°C</span>
               </div>
               <div class="env-box">
-                <span class="tile-label">Barometric Pressure</span>
+                <span class="tile-label">Pressure</span>
                 <strong id="pressureVal" class="env-big">-- hPa</strong>
-                <span class="hint-text">Rapid rise limit: +4°C/min</span>
+                <span class="hint-text">BMP280 sensor</span>
               </div>
             </div>
 
@@ -257,100 +256,31 @@
                 <strong id="sensorPill">--</strong>
               </div>
               <div class="health-chip">
-                <span class="tile-label">INMP441 Mic</span>
+                <span class="tile-label">Mic</span>
                 <strong id="micStatusVal">--</strong>
               </div>
               <div class="health-chip">
-                <span class="tile-label">Wi-Fi RSSI</span>
+                <span class="tile-label">Wi-Fi</span>
                 <strong id="wifiRssiVal">--</strong>
               </div>
               <div class="health-chip">
-                <span class="tile-label">RAM Queue</span>
+                <span class="tile-label">Queue</span>
                 <strong id="ramQueueVal">0/16</strong>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- Optional UART Zone Telemetry (only visible if device sends valid distance) -->
-        <div id="uartZoneSection" class="hidden">
-          <div class="card">
-            <div class="card-header-row">
-              <div class="card-label">Optional Radar Distance &amp; Zones</div>
-              <span id="liveRadarDistLabel" class="pill pill-subtle pill-sm">Target: --</span>
-            </div>
-            <div class="live-radar-wrap">
-              <div id="liveRadarBar" class="live-radar-track">
-                <div id="liveRadarMarker" class="live-radar-marker hidden"></div>
-              </div>
-              <div class="live-radar-labels">
-                <span>0 cm</span>
-                <span id="liveRadarMidLabel">150 cm</span>
-                <span id="liveRadarMaxLabel">300 cm</span>
-              </div>
-              <div id="liveRadarLegend" class="radar-legend"></div>
-            </div>
-            <div id="zoneMap" class="zone-stack" style="margin-top:12px"></div>
-            <div class="uart-mini-row">
-              <span>Zone: <strong id="currentZoneText">Unknown</strong></span>
-              <span>In Zone: <strong id="zoneDurationVal">--</strong></span>
-              <span>Confidence: <strong id="confidenceVal">--</strong></span>
-            </div>
-          </div>
-        </div>
         <span id="humidityVal" class="hidden">--</span>
-
-        <!-- Event-Triggered Audio Clips & Privacy Controls (Patent Section 5.7 & 5.11) -->
-        <div class="card audio-card">
-          <div class="card-header-row">
-            <div class="card-label-icon">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-              <span>Event-Triggered Audio Capture</span>
-            </div>
-            <span id="audioStatusPill" class="pill pill-neutral pill-sm">Privacy Idle</span>
-          </div>
-
-          <p class="hint-text" style="margin:0 0 12px">
-            Per patent design, audio is <strong>not</strong> continuously recorded. Short clips (30s SOS / 15s Loud Sound) are captured only on qualifying events and auto-deleted after 15 minutes.
-          </p>
-
-          <div class="sos-rec-bar">
-            <button id="sosRecordBtn" class="btn btn-danger btn-sm" type="button">Record SOS Clip (30s)</button>
-            <span id="sosRecStatusText" class="hint-text">Text alert is always sent before audio upload.</span>
-          </div>
-
-          <!-- Collapsible Live Audio Diagnostics -->
-          <details class="diag-details">
-            <summary class="diag-summary">Live Audio Diagnostics Stream (Optional Caregiver Check)</summary>
-            <div class="diag-body">
-              <div class="audio-canvas-wrap">
-                <canvas id="audioCanvas" class="audio-canvas" width="600" height="64"></canvas>
-                <span id="audioIdleHint" class="audio-idle-hint">Tap Listen Live for real-time audio check</span>
-              </div>
-              <div class="audio-controls-simple">
-                <button id="audioToggleBtn" class="btn btn-primary btn-sm audio-big-btn" type="button">Listen Live</button>
-                <button id="audioFilterBtn" class="btn btn-filter active btn-sm audio-big-btn" type="button">Filter: ON</button>
-                <button id="audioMuteBtn" class="btn btn-ghost btn-sm audio-big-btn" type="button" disabled>Mute</button>
-              </div>
-              <div class="audio-vol-row">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="muted"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-                <input id="audioVolume" type="range" min="0" max="200" value="100">
-                <span id="audioVolLabel" class="vol-label">100%</span>
-                <span id="audioLiveDb" class="pill pill-neutral pill-sm">-- dBFS</span>
-              </div>
-              <div id="audioFilterHint" class="hint-text">260 Hz–3.3 kHz voice bandpass + adaptive noise gate active.</div>
-            </div>
-          </details>
-        </div>
-
+        <span id="absenceDurationVal" class="hidden">0s</span>
         <div class="page-footer-spacer"></div>
       </section>
 
       <!-- PAGE: ACTIVITY -->
       <section id="tab-activity" class="page">
-        <div class="card">
+        <div id="sosRecCard" class="card hidden">
           <div class="card-header-row">
-            <div class="card-label">Temporary Event Audio Clips (15-min TTL)</div>
+            <div class="card-label">Temporary Event Audio Clips</div>
             <button id="refreshSosRecBtn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
           </div>
           <div id="sosRecordingsList" class="sos-rec-list"></div>
@@ -358,7 +288,7 @@
 
         <div class="card">
           <div class="card-header-row">
-            <div class="card-label">Caregiver Alert &amp; Event Log</div>
+            <div class="card-label">Event Log</div>
             <button id="refreshEventsBtn" class="btn btn-ghost btn-sm" type="button">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
               <span>Refresh</span>
@@ -375,17 +305,13 @@
                 <option value="">All Events</option>
                 <option value="sos_triggered">SOS Triggered</option>
                 <option value="sos_acknowledged">SOS Acknowledged</option>
-                <option value="loud_sound_detected">Sustained Loud Sound</option>
-                <option value="temperature_warning">High Temp Warning</option>
-                <option value="temperature_critical">Critical Temp (Fire Risk)</option>
-                <option value="temperature_rapid_rise">Rapid Temp Rise</option>
+                <option value="loud_sound_detected">Loud Sound</option>
+                <option value="temperature_warning">High Temp</option>
+                <option value="temperature_critical">Critical Temp</option>
                 <option value="sound_muted">Sound Muted</option>
-                <option value="sound_unmuted">Sound Unmuted</option>
                 <option value="person_entered">Room Occupied</option>
                 <option value="person_left">Room Vacant</option>
-                <option value="sensor_fault">Sensor Fault</option>
-                <option value="sensor_online">Sensor Online</option>
-                <option value="sensor_offline">Sensor Offline</option>
+                <option value="device_offline">Device Offline</option>
               </select>
             </label>
           </div>
@@ -438,7 +364,7 @@
         </div>
 
         <div class="card">
-          <div class="card-label">Occupancy Session History</div>
+          <div class="card-label">Session History</div>
           <div class="table-wrap">
             <table>
               <thead>
@@ -456,7 +382,7 @@
         </div>
 
         <div id="zoneStatsCard" class="card hidden">
-          <div class="card-label">Time by Zone (UART Mode)</div>
+          <div class="card-label">Time by Zone</div>
           <div id="zoneBars" class="zone-bars"></div>
           <div class="table-wrap" style="margin-top:12px">
             <table>
@@ -478,113 +404,74 @@
         <div class="page-footer-spacer"></div>
       </section>
 
-      <!-- PAGE: SETTINGS & PATENT INFO -->
+      <!-- PAGE: SETTINGS -->
       <section id="tab-config" class="page">
 
-        <!-- Patent Architecture & Hardware Pinout -->
+        <!-- Room Zones -->
         <div class="card">
           <div class="card-header-row">
-            <div class="card-label">Patent System Architecture &amp; Pinout</div>
+            <div class="card-label">Room Zones (LD2420 Distance)</div>
+            <button id="addZoneBtn" class="btn btn-ghost btn-sm" type="button">+ Add Zone</button>
+          </div>
+          <div id="zoneConfigList" class="zone-editor-list"></div>
+          <div id="zoneConfigMsg" class="status-msg hidden"></div>
+          <div class="actions-row">
+            <button id="saveZonesBtn" class="btn btn-primary" type="button">Save Zones</button>
+          </div>
+        </div>
+
+        <!-- Hardware & Patent Reference -->
+        <div class="card">
+          <div class="card-header-row">
+            <div class="card-label">Hardware &amp; Pinout</div>
             <span class="pill pill-subtle pill-sm">ESP32-WROOM-32</span>
           </div>
           <div class="spec-grid">
-            <div class="spec-item"><span>Presence Radar</span><strong>HLK-LD2420 OUT1 · GPIO 27</strong></div>
-            <div class="spec-item"><span>Digital Mic (I2S)</span><strong>INMP441 · SCK 26, WS 25, SD 33</strong></div>
-            <div class="spec-item"><span>Temp / Pressure</span><strong>BMP280 I2C · SDA 21, SCL 23</strong></div>
-            <div class="spec-item"><span>Manual SOS</span><strong>Push Button · GPIO 4 (3s clear)</strong></div>
+            <div class="spec-item"><span>Radar (UART)</span><strong>HLK-LD2420 · GPIO 27 / 17</strong></div>
+            <div class="spec-item"><span>Mic (I2S)</span><strong>INMP441 · GPIO 26 / 25 / 33</strong></div>
+            <div class="spec-item"><span>Temp / Pressure</span><strong>BMP280 · GPIO 21 / 23</strong></div>
+            <div class="spec-item"><span>SOS &amp; Buzzer</span><strong>Button GPIO 4 · Buzzer GPIO 14</strong></div>
             <div class="spec-item"><span>Status LEDs</span><strong>Green 18 · Yellow 19 · Red 5</strong></div>
-            <div class="spec-item"><span>Sound Analysis</span><strong>16 kHz · +20 dB margin · 3s confirm</strong></div>
-            <div class="spec-item"><span>Temp Thresholds</span><strong>Warn 35 °C · Crit 50 °C · +4 °C/min</strong></div>
-            <div class="spec-item"><span>Audio Privacy</span><strong>30s SOS / 15s Sound · 15m TTL</strong></div>
+            <div class="spec-item"><span>Thresholds</span><strong>Sound +20 dB · Temp 35 / 50 °C</strong></div>
           </div>
         </div>
 
-        <!-- Tracking Settings -->
-        <div class="card">
-          <div class="card-header-row">
-            <div class="card-label">Presence &amp; Telemetry Settings</div>
-            <span id="configVersionBadge" class="pill pill-subtle pill-sm">Config v1</span>
+        <!-- Patent Attribution -->
+        <div class="card patent-credit-card">
+          <div class="card-label">Project &amp; Patent Info</div>
+          <p class="patent-title-text">Privacy-Preserving Room Safety and Assistance System for Elderly Care</p>
+          <div class="credit-meta">
+            <div><strong>Institution:</strong> JIS College of Engineering · Dept. of ECE</div>
+            <div><strong>Mentor:</strong> Madhura Chakraborty</div>
+            <div><strong>Team:</strong> Mohendra Dey, Pralay Haldar, Patel Prashant, Poulami Singha, Moupiya Chakraborty, Netai Chand Samanta</div>
           </div>
-          <form id="trackingForm" class="stack-form">
+        </div>
+
+        <details class="card diag-details">
+          <summary class="diag-summary" style="font-weight:700;font-size:0.9rem">Server Telemetry Settings</summary>
+          <form id="trackingForm" class="stack-form" style="margin-top:12px">
             <div class="form-grid">
-              <label>
-                <span>Presence Confirm <small>(sec)</small></span>
-                <input id="setPresenceConf" type="number" min="1" max="60" required>
-              </label>
-              <label>
-                <span>Vacancy Delay <small>(sec)</small></span>
-                <input id="setAbsenceConf" type="number" min="3" max="1800" required>
-              </label>
-              <label>
-                <span>Temp Absent Stage <small>(sec)</small></span>
-                <input id="setTempStage" type="number" min="5" max="600" required>
-              </label>
-              <label>
-                <span>Possibly Away <small>(sec)</small></span>
-                <input id="setAwayStage" type="number" min="30" max="3600" required>
-              </label>
-              <label>
-                <span>Zone Confirm <small>(sec)</small></span>
-                <input id="setZoneConf" type="number" min="1" max="60" required>
-              </label>
-              <label>
-                <span>Boundary Hysteresis <small>(cm)</small></span>
-                <input id="setHysteresis" type="number" min="0" max="100" required>
-              </label>
-              <label class="span-full-sm">
-                <span>Heartbeat Interval <small>(sec)</small></span>
-                <input id="setStatusInterval" type="number" min="2" max="300" required>
-              </label>
+              <label><span>Presence Confirm (s)</span><input id="setPresenceConf" type="number" min="1" max="60" required></label>
+              <label><span>Vacancy Delay (s)</span><input id="setAbsenceConf" type="number" min="3" max="1800" required></label>
+              <label><span>Temp Absent (s)</span><input id="setTempStage" type="number" min="5" max="600" required></label>
+              <label><span>Possibly Away (s)</span><input id="setAwayStage" type="number" min="30" max="3600" required></label>
+              <label><span>Zone Confirm (s)</span><input id="setZoneConf" type="number" min="1" max="60" required></label>
+              <label><span>Hysteresis (cm)</span><input id="setHysteresis" type="number" min="0" max="100" required></label>
+              <label class="span-full-sm"><span>Heartbeat (s)</span><input id="setStatusInterval" type="number" min="2" max="300" required></label>
             </div>
             <div id="trackingMsg" class="status-msg hidden"></div>
             <div class="actions-row">
-              <button type="submit" class="btn btn-primary">Save &amp; Sync Settings</button>
+              <button type="submit" class="btn btn-primary">Save Settings</button>
+              <span id="configVersionBadge" class="pill pill-subtle pill-sm">Config v1</span>
             </div>
           </form>
-        </div>
-
-        <!-- Optional UART Zone Calibration (Collapsed by default per Patent Section 5.4) -->
-        <details class="card diag-details">
-          <summary class="diag-summary" style="font-weight:700;font-size:0.95rem">Advanced: Optional Radar Zone Calibration (UART Mode)</summary>
-          <div style="margin-top:12px">
-            <div class="card-header-row">
-              <span class="muted small">Not used in digital OUT1 prototype; enable only if HLK-LD2420 UART distance is active.</span>
-              <button id="addZoneBtn" class="btn btn-ghost btn-sm" type="button">+ Add Zone</button>
-            </div>
-            <div id="zoneRuler" class="zone-ruler"></div>
-            <div class="ruler-ticks">
-              <span>0 cm</span>
-              <span id="rulerMidTick">150 cm</span>
-              <span id="rulerMaxTick">300 cm</span>
-            </div>
-            <div id="zoneConfigList" class="zone-editor-list"></div>
-            <div id="zoneConfigMsg" class="status-msg hidden"></div>
-            <div class="actions-row">
-              <button id="saveZonesBtn" class="btn btn-primary" type="button">Save &amp; Sync Zones</button>
-            </div>
-            <div class="info-note">
-              <strong>Live Distance:</strong> <span id="settingsLiveDist">--</span>
-            </div>
-          </div>
         </details>
-
-        <!-- Patent Submission Attribution -->
-        <div class="card patent-credit-card">
-          <div class="card-label">Patent Submission Details</div>
-          <p class="patent-title-text">Privacy-Preserving Room Safety and Assistance System for Elderly Care Using Radar-Based Presence Sensing, Adaptive Sound Monitoring, Event-Triggered Audio Capture and Caregiver Messaging Alerts</p>
-          <div class="credit-meta">
-            <div><strong>Institution:</strong> JIS College of Engineering · Dept. of ECE</div>
-            <div><strong>Mentor Teacher:</strong> Madhura Chakraborty</div>
-            <div><strong>Student Team:</strong> Mohendra Dey, Pralay Haldar, Patel Prashant, Poulami Singha, Moupiya Chakraborty, Netai Chand Samanta</div>
-          </div>
-        </div>
 
         <div class="page-footer-spacer"></div>
       </section>
 
     </main>
 
-    <!-- Bottom Nav Bar -->
     <nav class="bottom-nav" role="tablist">
       <div class="bottom-nav-inner">
         <button class="bottom-nav-item active" data-tab="live" type="button">

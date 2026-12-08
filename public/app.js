@@ -181,11 +181,12 @@
   }
 
   function renderAudioUi() {
-    const a = state.audio;
     const pill = $('audioStatusPill');
     const toggleBtn = $('audioToggleBtn');
     const muteBtn = $('audioMuteBtn');
     const dbEl = $('audioLiveDb');
+    if (!pill || !toggleBtn || !muteBtn || !dbEl) return;
+    const a = state.audio;
     const idleHint = $('audioIdleHint');
 
     if (a.wantListen && a.deviceConnected) {
@@ -241,6 +242,9 @@
     if (espWrap) {
       espWrap.className = `conn-pill ${espOnline ? 'is-online' : 'is-offline'}`;
       espWrap.title = `Device: ${ov.device.device_id} (${st.connectivity_status})`;
+    }
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+      $('wsPill').className = `status-dot ${espOnline ? 'dot-ok' : 'dot-neutral'}`;
     }
 
     const senOk = st.sensor_status === 'ONLINE';
@@ -412,13 +416,14 @@
       : 'N/A';
     renderAudioUi();
 
-    // Live radial distance meter scaled smartly to configured zones + headroom
+    // Live radial distance meter (if present in DOM)
+    const bar = $('liveRadarBar');
+    if (!bar) return;
     const zones = ov.zones || [];
     const maxZone = Math.max(200, ...zones.filter((z) => z.enabled).map((z) => Number(z.maximum_distance_cm) || 0));
     const maxRange = Math.min(1200, Math.ceil((maxZone + 50) / 50) * 50);
-    $('liveRadarMidLabel').textContent = `${Math.round(maxRange / 2)} cm`;
-    $('liveRadarMaxLabel').textContent = `${maxRange} cm`;
-    const bar = $('liveRadarBar');
+    if ($('liveRadarMidLabel')) $('liveRadarMidLabel').textContent = `${Math.round(maxRange / 2)} cm`;
+    if ($('liveRadarMaxLabel')) $('liveRadarMaxLabel').textContent = `${maxRange} cm`;
     const marker = $('liveRadarMarker');
     const legend = $('liveRadarLegend');
     bar.querySelectorAll('.live-radar-seg').forEach((el) => el.remove());
@@ -568,8 +573,10 @@
     try {
       const data = await api('/api/dashboard/sos-recordings?limit=15');
       const list = data.recordings || [];
+      const card = $('sosRecCard');
+      if (card) card.classList.toggle('hidden', list.length === 0);
       if (list.length === 0) {
-        box.innerHTML = '<div class="muted small">No SOS audio recordings saved yet.</div>';
+        box.innerHTML = '';
         return;
       }
       box.innerHTML = list.map((r) => {
@@ -756,6 +763,7 @@
 
   function renderZoneRuler() {
     const ruler = $('zoneRuler');
+    if (!ruler) return;
     ruler.innerHTML = '';
     const maxZone = Math.max(200, ...state.zonesDraft.filter((z) => z.enabled).map((z) => Number(z.maximum_distance_cm) || 0));
     const maxRange = Math.min(1200, Math.ceil((maxZone + 50) / 50) * 50);
@@ -1078,6 +1086,11 @@
     let wsEndpoint = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`;
     try {
       const rt = await api('/api/config/runtime');
+      if (rt.wsEnabled === false) {
+        if (state.pollTimer) clearInterval(state.pollTimer);
+        state.pollTimer = setInterval(() => loadOverview(false).catch(() => {}), 4000);
+        return;
+      }
       if (rt.wsRelayUrl) {
         const tokRes = await api('/api/auth/ws-token');
         const relayBase = rt.wsRelayUrl.replace(/^http/i, 'ws').replace(/\/+$/, '');
@@ -1187,19 +1200,19 @@
     state.durationTimer = setInterval(renderLiveDurations, 1000);
   }
 
-  // Live Audio Controls
-  $('audioToggleBtn').addEventListener('click', () => {
+  // Live Audio Controls (if present)
+  $('audioToggleBtn')?.addEventListener('click', () => {
     if (state.audio.wantListen) stopAudioFeed(true);
     else startAudioFeed();
   });
 
-  $('audioFilterBtn').addEventListener('click', () => {
+  $('audioFilterBtn')?.addEventListener('click', () => {
     state.audio.filterEnabled = !state.audio.filterEnabled;
     applyAudioFilterRouting();
     renderAudioUi();
   });
 
-  $('audioMuteBtn').addEventListener('click', () => {
+  $('audioMuteBtn')?.addEventListener('click', () => {
     state.audio.muted = !state.audio.muted;
     if (state.audio.gainNode) {
       state.audio.gainNode.gain.value = state.audio.muted ? 0 : state.audio.gain;
@@ -1207,10 +1220,10 @@
     renderAudioUi();
   });
 
-  $('audioVolume').addEventListener('input', (e) => {
+  $('audioVolume')?.addEventListener('input', (e) => {
     const pct = Number(e.target.value);
     state.audio.gain = pct / 100;
-    $('audioVolLabel').textContent = `${pct}%`;
+    if ($('audioVolLabel')) $('audioVolLabel').textContent = `${pct}%`;
     if (state.audio.gainNode && !state.audio.muted) {
       state.audio.gainNode.gain.value = state.audio.gain;
     }

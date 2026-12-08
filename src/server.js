@@ -61,7 +61,10 @@ async function createApp(overrides = {}) {
   });
 
   app.get('/api/config/runtime', (req, res) => {
-    res.json({ wsRelayUrl: cfg.wsRelayUrl });
+    res.json({
+      wsRelayUrl: cfg.wsRelayUrl,
+      wsEnabled: Boolean(!cfg.isVercel || cfg.wsRelayUrl)
+    });
   });
 
   // ---- User Auth ----
