@@ -17,6 +17,7 @@ const {
 const { createWsHub } = require('./wsHub');
 const { createPresenceService } = require('./presenceService');
 const { createSosRecorder } = require('./sosRecorder');
+const { createTelegramRelay } = require('./telegramRelay');
 
 async function createApp(overrides = {}) {
   const cfg = loadConfig(overrides);
@@ -24,28 +25,56 @@ async function createApp(overrides = {}) {
   const app = express();
   const server = http.createServer(app);
   const wsHub = cfg.isVercel ? null : createWsHub(server, cfg.sessionSecret, db);
-  const sosRecorder = wsHub ? createSosRecorder({ db, wsHub, cfg, fetchFn: overrides.fetchFn }) : null;
+  const telegramRelay = wsHub
+    ? createTelegramRelay({
+        fetchFn: overrides.fetchFn,
+        pollIntervalMs: overrides.telegramPollMs ?? 1500
+      })
+    : null;
+  const sosRecorder = wsHub
+    ? createSosRecorder({
+        db,
+        wsHub,
+        cfg,
+        fetchFn: overrides.fetchFn,
+        getTelegramConfig: telegramRelay ? (id) => telegramRelay.getDeviceConfig(id) : null
+      })
+    : null;
   if (wsHub && sosRecorder) {
     wsHub.onDeviceAudio((deviceId, frame) => sosRecorder.pushAudioFrame(deviceId, frame));
-    wsHub.onControlMessage((msg) => {
-      if (msg?.type === 'sos_record') {
-        const devId = String(msg.device_id || cfg.defaultDeviceId).trim();
+  }
+  const service = createPresenceService(db, wsHub, sosRecorder);
+  if (wsHub) {
+    wsHub.onControlMessage((msg, ws) => {
+      const devId = String(msg?.device_id || cfg.defaultDeviceId).trim();
+      const actor = ws?.user?.username || 'Caregiver';
+      if (msg?.type === 'sos_record' && sosRecorder) {
         if (msg.action === 'stop') sosRecorder.stopRecording(devId).catch(() => {});
         else {
           const dur = msg.duration_sec ? Number(msg.duration_sec) : cfg.sosRecordDurationSec;
           sosRecorder.startRecording(devId, 'web_sos', dur);
         }
+      } else if (msg?.type === 'sos_ack') {
+        service.acknowledgeSos(devId, actor).catch(() => {});
+      } else if (msg?.type === 'sos_trigger') {
+        service.triggerSos(devId, actor).catch(() => {});
+      } else if (msg?.type === 'sound_mute') {
+        service.setSoundMute(devId, msg.minutes ?? 60, actor).catch(() => {});
       }
     });
-  }
-  const service = createPresenceService(db, wsHub, sosRecorder);
-  if (wsHub) {
-    wsHub.onDeviceMessage((deviceId, msg) => {
+    wsHub.onDeviceMessage((deviceId, msg, ws) => {
       if (msg?.type === 'state' && msg.payload) {
         service.ingestDeviceState(deviceId, msg.payload).catch(() => {});
       } else if (msg?.type === 'event' && msg.payload) {
         service.ingestDeviceEvent(deviceId, msg.payload).catch(() => {});
+      } else if (msg?.type === 'tg_config' && telegramRelay) {
+        telegramRelay.registerDevice(deviceId, msg, ws);
+      } else if (msg?.type === 'tg_send' && telegramRelay) {
+        telegramRelay.handleDeviceSend(deviceId, msg, ws).catch(() => {});
       }
+    });
+    wsHub.onDeviceDisconnect((deviceId, ws) => {
+      if (telegramRelay) telegramRelay.unregisterDevice(deviceId, ws);
     });
   }
 
@@ -188,8 +217,33 @@ async function createApp(overrides = {}) {
     }
   });
 
+  async function forwardToRelay(req) {
+    if (!cfg.wsRelayUrl || typeof (overrides.fetchFn || globalThis.fetch) !== 'function') return null;
+    const fetchImpl = overrides.fetchFn || globalThis.fetch;
+    const token = signWsToken(req.user, cfg.sessionSecret);
+    const targetUrl = `${cfg.wsRelayUrl}${req.originalUrl}`;
+    const res = await fetchImpl(targetUrl, {
+      method: req.method,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: req.method === 'POST' ? JSON.stringify(req.body || {}) : undefined
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data) throw new Error(data?.error || `Relay HTTP ${res.status}`);
+    return data;
+  }
+
   app.post('/api/dashboard/sos-record', userAuth, async (req, res) => {
     if (!sosRecorder) {
+      if (cfg.wsRelayUrl) {
+        try {
+          return res.json(await forwardToRelay(req));
+        } catch (err) {
+          return res.status(502).json({ error: err.message || 'Relay server unavailable' });
+        }
+      }
       return res.status(503).json({ error: 'Audio recording requires the WebSocket relay server' });
     }
     const devId = resolveDeviceId(req);
@@ -205,6 +259,11 @@ async function createApp(overrides = {}) {
 
   app.post('/api/dashboard/sos/ack', userAuth, async (req, res) => {
     try {
+      if (!wsHub && cfg.wsRelayUrl) {
+        try {
+          return res.json(await forwardToRelay(req));
+        } catch {}
+      }
       const result = await service.acknowledgeSos(resolveDeviceId(req), req.user?.username || 'Caregiver');
       return res.json(result);
     } catch (err) {
@@ -214,6 +273,11 @@ async function createApp(overrides = {}) {
 
   app.post('/api/dashboard/sos/trigger', userAuth, async (req, res) => {
     try {
+      if (!wsHub && cfg.wsRelayUrl) {
+        try {
+          return res.json(await forwardToRelay(req));
+        } catch {}
+      }
       const result = await service.triggerSos(resolveDeviceId(req), req.user?.username || 'Caregiver');
       return res.json(result);
     } catch (err) {
@@ -223,6 +287,11 @@ async function createApp(overrides = {}) {
 
   app.post('/api/dashboard/sound/mute', userAuth, async (req, res) => {
     try {
+      if (!wsHub && cfg.wsRelayUrl) {
+        try {
+          return res.json(await forwardToRelay(req));
+        } catch {}
+      }
       const minutes = req.body?.minutes ?? 60;
       const result = await service.setSoundMute(resolveDeviceId(req), minutes, req.user?.username || 'Caregiver');
       return res.json(result);
@@ -388,13 +457,14 @@ async function createApp(overrides = {}) {
 
   function shutdown() {
     if (watchdogTimer) clearInterval(watchdogTimer);
+    if (telegramRelay) telegramRelay.close();
     if (sosRecorder) sosRecorder.close();
     if (wsHub) wsHub.close();
     db.close();
     server.close();
   }
 
-  return { app, server, db, cfg, service, wsHub, sosRecorder, shutdown };
+  return { app, server, db, cfg, service, wsHub, sosRecorder, telegramRelay, shutdown };
 }
 
 if (require.main === module) {

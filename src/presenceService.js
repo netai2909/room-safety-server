@@ -112,6 +112,7 @@ function validateZoneList(zones) {
 }
 
 function createPresenceService(db, wsHub, sosRecorder = null) {
+  const sosCommandLocks = new Map(); // deviceId -> { targetSos: 0|1, untilMs: number }
   async function closeOpenZoneSessions(tx, deviceId, endTimeIso) {
     const open = await tx.all(
       'SELECT id, start_time FROM zone_sessions WHERE device_id = ? AND end_time IS NULL',
@@ -273,6 +274,20 @@ function createPresenceService(db, wsHub, sosRecorder = null) {
         await closeOpenZoneSessions(tx, deviceId, effectiveTs);
       }
 
+      let sosOverrideSql = '';
+      const sosArgs = [];
+      if (eventType === 'sos_acknowledged' || eventType === 'sos_cleared') {
+        sosCommandLocks.delete(deviceId);
+        sosOverrideSql = ', sos_active = 0, sos_reminders = 0';
+        if (eventType === 'sos_acknowledged' && note) {
+          sosOverrideSql += ', last_sos_ack = ?';
+          sosArgs.push(String(note).slice(0, 80));
+        }
+      } else if (eventType === 'sos_triggered') {
+        sosCommandLocks.delete(deviceId);
+        sosOverrideSql = ', sos_active = 1';
+      }
+
       const zoneName = await resolveZoneName(tx, deviceId, curZone);
       await tx.run(`
         UPDATE device_state SET
@@ -286,7 +301,7 @@ function createPresenceService(db, wsHub, sosRecorder = null) {
           sensor_status = ?,
           connectivity_status = 'ONLINE',
           last_seen_at = ?,
-          updated_at = ?
+          updated_at = ?${sosOverrideSql}
         WHERE device_id = ?
       `,
         presenceState,
@@ -299,6 +314,7 @@ function createPresenceService(db, wsHub, sosRecorder = null) {
         sensorStatus,
         nowIso,
         nowIso,
+        ...sosArgs,
         deviceId
       );
 
@@ -352,8 +368,17 @@ function createPresenceService(db, wsHub, sosRecorder = null) {
     const soundAlert = payload?.sound_alert ? 1 : 0;
     const soundMutedUntil = payload?.sound_muted_until ? String(payload.sound_muted_until).slice(0, 40) : null;
     const tempAlert = Math.max(0, Math.min(2, Number(payload?.temperature_alert || 0) | 0));
-    const sosActive = payload?.sos_active ? 1 : 0;
-    const sosReminders = Math.max(0, Number(payload?.sos_reminders || 0) | 0);
+    let sosActive = payload?.sos_active ? 1 : 0;
+    let sosReminders = Math.max(0, Number(payload?.sos_reminders || 0) | 0);
+    const lock = sosCommandLocks.get(deviceId);
+    if (lock) {
+      if (Date.now() > lock.untilMs || sosActive === lock.targetSos) {
+        sosCommandLocks.delete(deviceId);
+      } else {
+        sosActive = lock.targetSos;
+        if (sosActive === 0) sosReminders = 0;
+      }
+    }
     const lastSosAck = payload?.last_sos_ack ? String(payload.last_sos_ack).slice(0, 80) : null;
     const recordingActive = payload?.recording_active ? 1 : 0;
     const wifiRssi = Number(payload?.wifi_rssi ?? 0) | 0;
@@ -825,12 +850,14 @@ function createPresenceService(db, wsHub, sosRecorder = null) {
   async function acknowledgeSos(deviceId, actorName = 'Caregiver') {
     const nowIso = new Date().toISOString();
     const ackText = `${String(actorName).slice(0, 32)} at ${nowIso}`;
+    sosCommandLocks.set(deviceId, { targetSos: 0, untilMs: Date.now() + 8000 });
     await db.run(
       'UPDATE device_state SET sos_active = 0, sos_reminders = 0, last_sos_ack = ?, updated_at = ? WHERE device_id = ?',
       ackText, nowIso, deviceId
     );
     const ev = await recordCaregiverEvent(deviceId, 'sos_acknowledged', `SOS acknowledged by ${actorName}`);
-    const state = await db.get('SELECT * FROM device_state WHERE device_id = ?', deviceId);
+    const row = await db.get('SELECT * FROM device_state WHERE device_id = ?', deviceId);
+    const state = row ? { ...row, sos_active: 0, sos_reminders: 0, last_sos_ack: ackText, updated_at: nowIso } : { device_id: deviceId, sos_active: 0, sos_reminders: 0, last_sos_ack: ackText };
     if (wsHub) {
       wsHub.sendToDevice(deviceId, { cmd: 'ack', by: actorName });
       wsHub.broadcast('state_update', { deviceId, state });
@@ -841,12 +868,14 @@ function createPresenceService(db, wsHub, sosRecorder = null) {
 
   async function triggerSos(deviceId, actorName = 'Caregiver') {
     const nowIso = new Date().toISOString();
+    sosCommandLocks.set(deviceId, { targetSos: 1, untilMs: Date.now() + 8000 });
     await db.run(
       'UPDATE device_state SET sos_active = 1, sos_reminders = 0, updated_at = ? WHERE device_id = ?',
       nowIso, deviceId
     );
     const ev = await recordCaregiverEvent(deviceId, 'sos_triggered', `SOS triggered from dashboard by ${actorName}`);
-    const state = await db.get('SELECT * FROM device_state WHERE device_id = ?', deviceId);
+    const row = await db.get('SELECT * FROM device_state WHERE device_id = ?', deviceId);
+    const state = row ? { ...row, sos_active: 1, sos_reminders: 0, updated_at: nowIso } : { device_id: deviceId, sos_active: 1, sos_reminders: 0 };
     if (wsHub) {
       wsHub.sendToDevice(deviceId, { cmd: 'sos', by: actorName });
       wsHub.broadcast('state_update', { deviceId, state });

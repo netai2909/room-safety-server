@@ -3,14 +3,15 @@ const assert = require('node:assert/strict');
 const { WebSocket } = require('ws');
 const { createApp } = require('../src/server');
 
-async function startTestServer() {
+async function startTestServer(extra = {}) {
   const instance = await createApp({
     port: 0,
     dbPath: ':memory:',
     adminUsername: 'admin',
     adminPassword: 'test-password-123',
     deviceApiKey: 'test-device-secret-xyz',
-    sessionSecret: 'test-session-secret-000111222'
+    sessionSecret: 'test-session-secret-000111222',
+    ...extra
   });
   await new Promise((resolve) => instance.server.listen(0, '127.0.0.1', resolve));
   const addr = instance.server.address();
@@ -465,25 +466,101 @@ test('Patent Telemetry, Caregiver SOS Ack, Sound Mute, Device Commands, and Clip
   const delAllJson = await delAllRes.json();
   assert.equal(delAllJson.deletedCount, 2);
 
-  // 7. Device sends JSON state & event over /ws/device-audio WebSocket
-  const wsBase = srv.baseUrl.replace('http://', 'ws://');
-  const devWs = new WebSocket(`${wsBase}/ws/device-audio`, {
-    headers: { 'X-Device-Id': 'esp32-room-01', Authorization: 'Bearer test-device-secret-xyz' }
+  // 7. Device sends JSON state & event over /ws/device-audio WebSocket,
+  //    receives Telegram updates via relay, and dashboard WS control triggers & acks SOS
+  const tgCalls = [];
+  let updateSent = false;
+  const relaySrv = await startTestServer({
+    telegramPollMs: 0,
+    fetchFn: async (url, init) => {
+      const body = init?.body ? JSON.parse(init.body) : {};
+      tgCalls.push({ url, body });
+      if (url.endsWith('/getUpdates') && !updateSent) {
+        updateSent = true;
+        return new Response(JSON.stringify({
+          ok: true,
+          result: [{
+            update_id: 100,
+            callback_query: {
+              id: 'cb-1',
+              from: { first_name: 'Alice' },
+              message: { chat: { id: 6450355096 }, date: Math.floor(Date.now() / 1000) },
+              data: 'ack'
+            }
+          }]
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true, result: [] }), { status: 200 });
+    }
   });
-  await new Promise((r) => devWs.once('open', r));
-  devWs.send(JSON.stringify({
-    type: 'state',
-    payload: { presence_state: 'PRESENT', current_zone: 'sofa', current_zone_name: 'Sofa', distance_cm: 210, distance_valid: true }
-  }));
-  devWs.send(JSON.stringify({
-    type: 'event',
-    payload: { seq: 505, event_type: 'person_entered', presence_state: 'PRESENT', current_zone: 'sofa', distance_cm: 210, distance_valid: true }
-  }));
-  await new Promise((r) => setTimeout(r, 80));
-  devWs.close();
+  try {
+    await fetch(`${relaySrv.baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: 'test-password-123' })
+    }).then(async (r) => {
+      const cookie = r.headers.get('set-cookie').split(';')[0];
+      const tokRes = await fetch(`${relaySrv.baseUrl}/api/auth/ws-token`, { headers: { cookie } });
+      const { token } = await tokRes.json();
 
-  const ovRes = await fetch(`${srv.baseUrl}/api/dashboard/overview`, { headers: userHeaders });
-  const ov = await ovRes.json();
-  assert.equal(ov.state.current_zone, 'sofa');
-  assert.equal(ov.state.last_distance_cm, 210);
+      const wsBase = relaySrv.baseUrl.replace('http://', 'ws://');
+      const devWs = new WebSocket(`${wsBase}/ws/device-audio`, {
+        headers: { 'X-Device-Id': 'esp32-room-01', Authorization: 'Bearer test-device-secret-xyz' }
+      });
+      await new Promise((res) => devWs.once('open', res));
+
+      const devReceived = [];
+      devWs.on('message', (d, isBin) => {
+        if (!isBin) {
+          try { devReceived.push(JSON.parse(d.toString('utf8'))); } catch {}
+        }
+      });
+
+      devWs.send(JSON.stringify({
+        type: 'state',
+        payload: { presence_state: 'PRESENT', current_zone: 'sofa', current_zone_name: 'Sofa', distance_cm: 210, distance_valid: true }
+      }));
+      devWs.send(JSON.stringify({
+        type: 'event',
+        payload: { seq: 505, event_type: 'person_entered', presence_state: 'PRESENT', current_zone: 'sofa', distance_cm: 210, distance_valid: true }
+      }));
+      devWs.send(JSON.stringify({
+        type: 'tg_config',
+        bot_token: 'fake-token',
+        chat_id: '6450355096',
+        chat_id_2: ''
+      }));
+      devWs.send(JSON.stringify({
+        type: 'tg_send',
+        id: 7,
+        chat_id: '6450355096',
+        text: 'SOS Alert Test',
+        parse_mode: 'HTML'
+      }));
+
+      const userWs = new WebSocket(`${wsBase}/ws?token=${encodeURIComponent(token)}`);
+      await new Promise((res) => userWs.once('open', res));
+      userWs.send(JSON.stringify({ type: 'sos_trigger' }));
+      await new Promise((res) => setTimeout(res, 120));
+      userWs.send(JSON.stringify({ type: 'sos_ack' }));
+      await new Promise((res) => setTimeout(res, 150));
+
+      assert.ok(devReceived.some((m) => m.type === 'tg_update' && m.text === 'ack'));
+      assert.ok(devReceived.some((m) => m.type === 'tg_sent' && m.id === 7 && m.ok === true));
+      assert.ok(devReceived.some((m) => m.cmd === 'sos'));
+      assert.ok(devReceived.some((m) => m.cmd === 'ack'));
+      assert.ok(tgCalls.some((c) => c.url.includes('/botfake-token/sendMessage') && c.body.text === 'SOS Alert Test'));
+
+      const ovRes = await fetch(`${relaySrv.baseUrl}/api/dashboard/overview`, { headers: { cookie } });
+      const ov = await ovRes.json();
+      assert.equal(ov.state.current_zone, 'sofa');
+      assert.equal(ov.state.last_distance_cm, 210);
+      assert.equal(ov.state.sos_active, 0);
+
+      userWs.close();
+      devWs.close();
+    });
+  } finally {
+    relaySrv.shutdown();
+  }
 });

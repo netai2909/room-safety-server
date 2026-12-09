@@ -10,6 +10,7 @@ function createWsHub(server, sessionSecret, db) {
   const forcedDevices = new Set(); // deviceIds forced to stream (e.g. SOS recording)
   const audioFrameListeners = new Set();
   const deviceMessageListeners = new Set();
+  const deviceDisconnectListeners = new Set();
   const controlListeners = new Set();
 
   function isDeviceStreamingRequired(deviceId) {
@@ -62,6 +63,11 @@ function createWsHub(server, sessionSecret, db) {
   function onDeviceMessage(listener) {
     deviceMessageListeners.add(listener);
     return () => deviceMessageListeners.delete(listener);
+  }
+
+  function onDeviceDisconnect(listener) {
+    deviceDisconnectListeners.add(listener);
+    return () => deviceDisconnectListeners.delete(listener);
   }
 
   function sendToDevice(deviceId, payload) {
@@ -164,7 +170,7 @@ function createWsHub(server, sessionSecret, db) {
         try {
           const msg = JSON.parse(data.toString('utf8'));
           for (const listener of deviceMessageListeners) {
-            try { listener(ws.deviceId, msg); } catch {}
+            try { listener(ws.deviceId, msg, ws); } catch {}
           }
         } catch {}
         return;
@@ -186,6 +192,9 @@ function createWsHub(server, sessionSecret, db) {
       if (deviceSockets.get(ws.deviceId) === ws) {
         deviceSockets.delete(ws.deviceId);
         broadcast('audio_status', getAudioStatus());
+      }
+      for (const listener of deviceDisconnectListeners) {
+        try { listener(ws.deviceId, ws); } catch {}
       }
     });
   });
@@ -210,7 +219,7 @@ function createWsHub(server, sessionSecret, db) {
     deviceWss.close();
   }
 
-  return { broadcast, getAudioStatus, setDeviceForceStream, onDeviceAudio, onDeviceMessage, sendToDevice, onControlMessage, close };
+  return { broadcast, getAudioStatus, setDeviceForceStream, onDeviceAudio, onDeviceMessage, onDeviceDisconnect, sendToDevice, onControlMessage, close };
 }
 
 module.exports = { createWsHub };

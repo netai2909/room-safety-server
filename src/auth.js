@@ -66,6 +66,11 @@ function getSessionFromReq(req, secret) {
     const sess = verifySessionToken(cookies[COOKIE_NAME], secret);
     if (sess) return sess;
   }
+  const authHdr = String(req.headers.authorization || '').trim();
+  if (authHdr.toLowerCase().startsWith('bearer ')) {
+    const sess = verifySessionToken(authHdr.slice(7).trim(), secret);
+    if (sess) return sess;
+  }
   try {
     const url = new URL(req.url, 'http://localhost');
     const qToken = url.searchParams.get('token');

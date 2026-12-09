@@ -1350,32 +1350,64 @@
     refreshSosRecordings().catch(() => {});
   });
 
+  const applyActionState = (res) => {
+    if (res?.state && state.overview) {
+      state.overview.state = res.state;
+      state.stateReceivedAtMs = Date.now();
+      renderLiveState();
+    }
+  };
+
   const doAckSos = async () => {
     try {
-      await api('/api/dashboard/sos/ack', { method: 'POST' });
-      await refreshOverview();
+      if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+        state.ws.send(JSON.stringify({ type: 'sos_ack' }));
+        if (state.overview?.state) {
+          state.overview.state.sos_active = 0;
+          state.overview.state.sos_reminders = 0;
+          renderLiveState();
+        }
+      } else {
+        const res = await api('/api/dashboard/sos/ack', { method: 'POST' });
+        applyActionState(res);
+      }
+      await loadOverview(false).catch(() => {});
+      refreshEvents().catch(() => {});
     } catch {}
   };
   $('bannerAckBtn')?.addEventListener('click', doAckSos);
   $('heroAckBtn')?.addEventListener('click', doAckSos);
   $('heroSosBtn')?.addEventListener('click', async () => {
     try {
-      await api('/api/dashboard/sos/trigger', { method: 'POST' });
-      await refreshOverview();
+      if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+        state.ws.send(JSON.stringify({ type: 'sos_trigger' }));
+        if (state.overview?.state) {
+          state.overview.state.sos_active = 1;
+          renderLiveState();
+        }
+      } else {
+        const res = await api('/api/dashboard/sos/trigger', { method: 'POST' });
+        applyActionState(res);
+      }
+      await loadOverview(false).catch(() => {});
+      refreshEvents().catch(() => {});
     } catch {}
   });
-  $('mute15Btn')?.addEventListener('click', async () => {
-    await api('/api/dashboard/sound/mute', { method: 'POST', body: JSON.stringify({ minutes: 15 }) }).catch(() => {});
-    refreshOverview().catch(() => {});
-  });
-  $('mute60Btn')?.addEventListener('click', async () => {
-    await api('/api/dashboard/sound/mute', { method: 'POST', body: JSON.stringify({ minutes: 60 }) }).catch(() => {});
-    refreshOverview().catch(() => {});
-  });
-  $('unmuteBtn')?.addEventListener('click', async () => {
-    await api('/api/dashboard/sound/mute', { method: 'POST', body: JSON.stringify({ minutes: 0 }) }).catch(() => {});
-    refreshOverview().catch(() => {});
-  });
+  const doSoundMute = async (minutes) => {
+    try {
+      if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+        state.ws.send(JSON.stringify({ type: 'sound_mute', minutes }));
+      } else {
+        const res = await api('/api/dashboard/sound/mute', { method: 'POST', body: JSON.stringify({ minutes }) });
+        applyActionState(res);
+      }
+      await loadOverview(false).catch(() => {});
+      refreshEvents().catch(() => {});
+    } catch {}
+  };
+  $('mute15Btn')?.addEventListener('click', () => doSoundMute(15));
+  $('mute60Btn')?.addEventListener('click', () => doSoundMute(60));
+  $('unmuteBtn')?.addEventListener('click', () => doSoundMute(0));
 
   $('eventDateFilter').addEventListener('change', () => refreshEvents().catch(() => {}));
   $('eventTypeFilter').addEventListener('change', () => refreshEvents().catch(() => {}));

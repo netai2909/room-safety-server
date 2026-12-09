@@ -123,7 +123,7 @@ function encodeWav(pcm16, sampleRate = 16000) {
   return buf;
 }
 
-function createSosRecorder({ db, wsHub, cfg, fetchFn = globalThis.fetch }) {
+function createSosRecorder({ db, wsHub, cfg, fetchFn = globalThis.fetch, getTelegramConfig = null }) {
   const active = new Map(); // deviceId -> { startedAt, durationSec, chunks, timer, triggerSource }
 
   function getStatus(deviceId) {
@@ -143,7 +143,10 @@ function createSosRecorder({ db, wsHub, cfg, fetchFn = globalThis.fetch }) {
   }
 
   async function sendToTelegram({ wavBuffer, deviceId, startedAt, durationSec }) {
-    if (!cfg.telegramBotToken || !cfg.telegramChatId) {
+    const liveTg = typeof getTelegramConfig === 'function' ? getTelegramConfig(deviceId) : null;
+    const botToken = cfg.telegramBotToken || liveTg?.botToken || '';
+    const chatId = cfg.telegramChatId || liveTg?.chatId || '';
+    if (!botToken || !chatId) {
       return { sent: false, error: 'Telegram bot token or chat ID not configured' };
     }
     if (typeof fetchFn !== 'function') {
@@ -153,12 +156,12 @@ function createSosRecorder({ db, wsHub, cfg, fetchFn = globalThis.fetch }) {
     const form = new FormData();
     const stamp = startedAt.replace(/[:.]/g, '-');
     const filename = `sos_${deviceId}_${stamp}.wav`;
-    form.append('chat_id', cfg.telegramChatId);
+    form.append('chat_id', chatId);
     form.append('title', `SOS Audio (${durationSec}s, Noise-Filtered)`);
     form.append('caption', `🚨 SOS Audio Recording (${durationSec}s, noise-filtered)\nDevice: ${deviceId}\nTime: ${startedAt}`);
     form.append('audio', new Blob([wavBuffer], { type: 'audio/wav' }), filename);
 
-    const url = `https://api.telegram.org/bot${cfg.telegramBotToken}/sendAudio`;
+    const url = `https://api.telegram.org/bot${botToken}/sendAudio`;
     const res = await fetchFn(url, { method: 'POST', body: form });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
