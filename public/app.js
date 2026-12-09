@@ -522,6 +522,7 @@
 
     // Zone visualization stack
     const zoneMap = $('zoneMap');
+    if (!zoneMap) return;
     const zoneStatsMap = new Map((ov.todayStats?.zones || []).map((z) => [z.zone_id, z]));
     zoneMap.innerHTML = '';
 

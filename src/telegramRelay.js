@@ -198,7 +198,14 @@ function createTelegramRelay({ fetchFn = globalThis.fetch, pollIntervalMs = 1500
     }
     const res = await callTelegram(entry.token, 'sendMessage', payload);
     const ok = Boolean(res?.ok);
-    if (reqId) sendJson(ws, { type: 'tg_sent', id: reqId, ok });
+    if (reqId) {
+      sendJson(ws, {
+        type: 'tg_sent',
+        id: reqId,
+        ok,
+        ...(ok ? {} : { desc: String(res?.description || 'Telegram error').slice(0, 120) })
+      });
+    }
     return { ok };
   }
 
