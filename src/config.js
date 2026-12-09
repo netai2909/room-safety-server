@@ -67,7 +67,7 @@ function loadConfig(overrides = {}) {
     cookieSecure: String(overrides.cookieSecure ?? process.env.COOKIE_SECURE ?? (isVercel ? 'true' : 'false')).trim() === 'true',
     telegramBotToken: String(overrides.telegramBotToken ?? process.env.TELEGRAM_BOT_TOKEN ?? '').trim(),
     telegramChatId: String(overrides.telegramChatId ?? process.env.TELEGRAM_CHAT_ID ?? '').trim(),
-    sosRecordDurationSec: Math.max(5, Math.min(300, Number(overrides.sosRecordDurationSec ?? process.env.SOS_RECORD_DURATION_SEC ?? 60))),
+    sosRecordDurationSec: Math.max(5, Math.min(300, Number(overrides.sosRecordDurationSec ?? process.env.SOS_RECORD_DURATION_SEC ?? 30))),
     publicDir: path.join(serverRoot, 'public')
   };
 }

@@ -31,7 +31,10 @@ async function createApp(overrides = {}) {
       if (msg?.type === 'sos_record') {
         const devId = String(msg.device_id || cfg.defaultDeviceId).trim();
         if (msg.action === 'stop') sosRecorder.stopRecording(devId).catch(() => {});
-        else sosRecorder.startRecording(devId, 'web_sos', cfg.sosRecordDurationSec);
+        else {
+          const dur = msg.duration_sec ? Number(msg.duration_sec) : cfg.sosRecordDurationSec;
+          sosRecorder.startRecording(devId, 'web_sos', dur);
+        }
       }
     });
   }

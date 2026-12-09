@@ -5,6 +5,8 @@
     statsRange: 'daily',
     ws: null,
     wsEnabled: true,
+    prevSosActive: false,
+    prevTempCrit: false,
     pollTimer: null,
     durationTimer: null,
     zonesDraft: [],
@@ -38,6 +40,28 @@
   };
 
   const $ = (id) => document.getElementById(id);
+
+  function playEmergencyChime() {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = state.audio.ctx || new Ctx();
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      const now = ctx.currentTime;
+      [880, 660, 880].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        g.gain.setValueAtTime(0.08, now + idx * 0.16);
+        g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.16 + 0.14);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now + idx * 0.16);
+        osc.stop(now + idx * 0.16 + 0.15);
+      });
+    } catch {}
+  }
 
   function fmtDur(sec) {
     const s = Math.max(0, Number(sec || 0) | 0);
@@ -417,8 +441,25 @@
     $('ramQueueVal').textContent = `${st.ram_queue_pending || 0}/16`;
 
     const isUnknownZone = !st.current_zone || st.current_zone === 'unknown' || st.current_zone === 'none';
-    if ($('currentZoneText')) $('currentZoneText').textContent = isUnknownZone ? 'Unassigned' : (st.current_zone_name || zoneLabel(st.current_zone));
-    if ($('distanceText')) $('distanceText').textContent = st.distance_valid ? `~${st.last_distance_cm} cm` : '--';
+    if ($('currentZoneText')) {
+      $('currentZoneText').textContent = st.presence_state === 'ABSENT'
+        ? 'Empty'
+        : isUnknownZone
+          ? 'Detected'
+          : (st.current_zone_name || zoneLabel(st.current_zone));
+    }
+    if ($('distanceText')) {
+      $('distanceText').textContent = (st.distance_valid && st.presence_state !== 'ABSENT')
+        ? `~${st.last_distance_cm} cm`
+        : '--';
+    }
+
+    const isCritTemp = st.bmp_available && (st.temperature_alert >= 2 || Number(st.temperature_c) >= 50);
+    if ((st.sos_active && !state.prevSosActive) || (isCritTemp && !state.prevTempCrit)) {
+      playEmergencyChime();
+    }
+    state.prevSosActive = Boolean(st.sos_active);
+    state.prevTempCrit = Boolean(isCritTemp);
     const settingsDistEl = $('settingsLiveDist');
     if (settingsDistEl) {
       settingsDistEl.textContent = st.distance_valid
@@ -1218,7 +1259,16 @@
     await Promise.all([refreshEvents(), refreshStats(), refreshSosRecordings()]);
     connectWebSocket();
     if (state.pollTimer) clearInterval(state.pollTimer);
-    state.pollTimer = setInterval(() => loadOverview(false).catch(() => {}), 15000);
+    state.pollTimer = setInterval(() => {
+      const wsOpen = state.ws && state.ws.readyState === WebSocket.OPEN;
+      if (!wsOpen) {
+        loadOverview(false).catch(() => {});
+        if (document.querySelector('.page.active')?.id === 'tab-activity') {
+          refreshEvents().catch(() => {});
+          refreshSosRecordings().catch(() => {});
+        }
+      }
+    }, 5000);
     if (state.durationTimer) clearInterval(state.durationTimer);
     state.durationTimer = setInterval(renderLiveDurations, 1000);
   }
