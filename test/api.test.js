@@ -447,4 +447,21 @@ test('Patent Telemetry, Caregiver SOS Ack, Sound Mute, Device Commands, and Clip
   assert.equal(delRes.status, 200);
   const delJson = await delRes.json();
   assert.equal(delJson.deleted, true);
+
+  // 6. Insert 2 clips and verify DELETE all removes both
+  for (let i = 0; i < 2; i++) {
+    await srv.db.run(`
+      INSERT INTO sos_recordings (
+        device_id, trigger_source, started_at, completed_at, duration_sec,
+        sample_rate, mime_type, byte_size, filtered, telegram_sent, expires_at, audio_data
+      ) VALUES ('esp32-room-01', 'device_sos', '2026-12-08T10:00:00Z', '2026-12-08T10:00:30Z', 30, 16000, 'audio/wav', 4, 1, 1, '2099-01-01T00:00:00Z', ?)
+    `, Buffer.from([1, 2, 3, 4]));
+  }
+  const delAllRes = await fetch(`${srv.baseUrl}/api/dashboard/sos-recordings`, {
+    method: 'DELETE',
+    headers: userHeaders
+  });
+  assert.equal(delAllRes.status, 200);
+  const delAllJson = await delAllRes.json();
+  assert.equal(delAllJson.deletedCount, 2);
 });

@@ -4,6 +4,7 @@
     stateReceivedAtMs: Date.now(),
     statsRange: 'daily',
     ws: null,
+    wsEnabled: true,
     pollTimer: null,
     durationTimer: null,
     zonesDraft: [],
@@ -170,12 +171,17 @@
       btn.textContent = `Stop (${rem}s)`;
       txt.textContent = `Recording event audio (${rem}s left) → temporary storage & Telegram...`;
       if (bar) bar.classList.add('is-recording');
+    } else if (!state.wsEnabled) {
+      btn.textContent = 'Record SOS Clip (30s)';
+      btn.disabled = true;
+      txt.textContent = 'Live WebSocket relay required for web recording (ESP32 still records & sends to Telegram)';
+      if (bar) bar.classList.remove('is-recording');
     } else {
       btn.textContent = 'Record SOS Clip (30s)';
       btn.disabled = !state.audio.deviceConnected;
       txt.textContent = state.audio.deviceConnected
         ? 'Event-triggered WAV capture (30s SOS / 15s Loud Sound) · 15-min auto-delete'
-        : 'Text alert is always sent before audio upload (connect device mic to record from web)';
+        : 'Connect device audio relay to record from web (ESP32 still records & sends to Telegram)';
       if (bar) bar.classList.remove('is-recording');
     }
   }
@@ -189,7 +195,19 @@
     const a = state.audio;
     const idleHint = $('audioIdleHint');
 
-    if (a.wantListen && a.deviceConnected) {
+    if (!state.wsEnabled) {
+      pill.textContent = 'Relay Not Set';
+      pill.className = 'pill pill-sm pill-neutral';
+      toggleBtn.textContent = 'Listen Live';
+      toggleBtn.className = 'btn btn-primary audio-big-btn';
+      toggleBtn.disabled = true;
+      muteBtn.disabled = true;
+      if (idleHint) {
+        idleHint.textContent = 'Set WS_RELAY_URL or run Node server for live browser audio';
+        idleHint.classList.remove('hidden');
+      }
+    } else if (a.wantListen && a.deviceConnected) {
+      toggleBtn.disabled = false;
       pill.textContent = a.streaming ? 'Streaming 16 kHz' : 'Starting...';
       pill.className = `pill pill-sm ${a.streaming ? 'pill-ok' : 'pill-warn'}`;
       toggleBtn.textContent = 'Stop Audio';
@@ -201,6 +219,7 @@
       pill.className = 'pill pill-sm pill-subtle';
       toggleBtn.textContent = 'Listen Live';
       toggleBtn.className = 'btn btn-primary audio-big-btn';
+      toggleBtn.disabled = false;
       muteBtn.disabled = true;
       if (idleHint) idleHint.classList.remove('hidden');
     } else {
@@ -208,6 +227,7 @@
       pill.className = 'pill pill-sm pill-neutral';
       toggleBtn.textContent = a.wantListen ? 'Stop Waiting' : 'Listen Live';
       toggleBtn.className = `btn ${a.wantListen ? 'btn-danger' : 'btn-primary'} audio-big-btn`;
+      toggleBtn.disabled = false;
       muteBtn.disabled = true;
       if (idleHint) idleHint.classList.toggle('hidden', a.wantListen);
     }
@@ -573,10 +593,10 @@
     try {
       const data = await api('/api/dashboard/sos-recordings?limit=15');
       const list = data.recordings || [];
-      const card = $('sosRecCard');
-      if (card) card.classList.toggle('hidden', list.length === 0);
+      const delAllBtn = $('deleteAllSosRecBtn');
+      if (delAllBtn) delAllBtn.classList.toggle('hidden', list.length === 0);
       if (list.length === 0) {
-        box.innerHTML = '';
+        box.innerHTML = '<div class="muted small">No recorded voice clips saved.</div>';
         return;
       }
       box.innerHTML = list.map((r) => {
@@ -1086,7 +1106,10 @@
     let wsEndpoint = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`;
     try {
       const rt = await api('/api/config/runtime');
-      if (rt.wsEnabled === false) {
+      state.wsEnabled = rt.wsEnabled !== false;
+      renderAudioUi();
+      renderSosRecordingUi();
+      if (!state.wsEnabled) {
         if (state.pollTimer) clearInterval(state.pollTimer);
         state.pollTimer = setInterval(() => loadOverview(false).catch(() => {}), 4000);
         return;
@@ -1272,6 +1295,10 @@
   });
 
   $('refreshSosRecBtn')?.addEventListener('click', () => refreshSosRecordings().catch(() => {}));
+  $('deleteAllSosRecBtn')?.addEventListener('click', async () => {
+    await api('/api/dashboard/sos-recordings', { method: 'DELETE' }).catch(() => {});
+    refreshSosRecordings().catch(() => {});
+  });
 
   const doAckSos = async () => {
     try {

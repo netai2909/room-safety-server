@@ -884,6 +884,11 @@ function createPresenceService(db, wsHub, sosRecorder = null) {
     return { ok: true, deleted: res.changes > 0 };
   }
 
+  async function deleteAllRecordings(deviceId) {
+    const res = await db.run('DELETE FROM sos_recordings WHERE device_id = ?', deviceId);
+    return { ok: true, deletedCount: res.changes || 0 };
+  }
+
   async function sweepExpiredRecordings() {
     const nowIso = new Date().toISOString();
     await db.run(
@@ -907,6 +912,7 @@ function createPresenceService(db, wsHub, sosRecorder = null) {
     triggerSos,
     setSoundMute,
     deleteRecording,
+    deleteAllRecordings,
     sweepExpiredRecordings
   };
 }

@@ -1268,3 +1268,24 @@ th { color: var(--muted); font-weight: 600; font-size: 0.73rem; }
 @media (max-width: 560px) {
   .led-grid { grid-template-columns: 1fr; }
 }
+
+/* ===== POLISHED LIVE AUDIO & SOS PULSE ===== */
+.card {
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+.card:hover {
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.06);
+}
+.sos-banner:not(.hidden) {
+  animation: sosPulse 1.8s infinite ease-in-out;
+}
+@keyframes sosPulse {
+  0%, 100% { box-shadow: 0 6px 20px rgba(225, 29, 72, 0.25); }
+  50% { box-shadow: 0 8px 28px rgba(225, 29, 72, 0.45); }
+}
+.hero-row {
+  grid-template-columns: repeat(4, 1fr);
+}
+@media (max-width: 560px) {
+  .hero-row { grid-template-columns: repeat(2, 1fr); }
+}

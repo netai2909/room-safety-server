@@ -238,6 +238,15 @@ async function createApp(overrides = {}) {
     }
   });
 
+  app.delete('/api/dashboard/sos-recordings', userAuth, async (req, res) => {
+    try {
+      const result = await service.deleteAllRecordings(resolveDeviceId(req));
+      return res.json(result);
+    } catch (err) {
+      return res.status(500).json({ error: err.message || 'Failed to delete recordings' });
+    }
+  });
+
   app.delete('/api/dashboard/sos-recordings/:id', userAuth, async (req, res) => {
     try {
       const devId = resolveDeviceId(req);

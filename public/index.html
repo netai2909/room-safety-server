@@ -273,15 +273,50 @@
 
         <span id="humidityVal" class="hidden">--</span>
         <span id="absenceDurationVal" class="hidden">0s</span>
+
+        <!-- Live Audio & Event Recording -->
+        <div class="card audio-card">
+          <div class="card-header-row">
+            <div class="card-label-icon">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+              <span>Live Audio &amp; SOS Recording</span>
+            </div>
+            <span id="audioStatusPill" class="pill pill-neutral pill-sm">Standby</span>
+          </div>
+          <div class="audio-canvas-wrap">
+            <canvas id="audioCanvas" class="audio-canvas" width="600" height="72"></canvas>
+            <span id="audioIdleHint" class="audio-idle-hint">Tap Listen Live to stream room audio</span>
+          </div>
+          <div class="audio-controls-simple">
+            <button id="audioToggleBtn" class="btn btn-primary audio-big-btn" type="button">Listen Live</button>
+            <button id="audioFilterBtn" class="btn btn-filter active audio-big-btn" type="button">Filter: ON</button>
+            <button id="audioMuteBtn" class="btn btn-ghost audio-big-btn" type="button" disabled>Mute</button>
+          </div>
+          <div class="sos-rec-bar">
+            <button id="sosRecordBtn" class="btn btn-danger btn-sm" type="button">Record SOS Clip (30s)</button>
+            <span id="sosRecStatusText" class="hint-text">Auto-records noise-filtered WAV on SOS &rarr; DB &amp; Telegram (15-min TTL)</span>
+          </div>
+          <div class="audio-vol-row">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="muted"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+            <input id="audioVolume" type="range" min="0" max="200" value="100">
+            <span id="audioVolLabel" class="vol-label">100%</span>
+            <span id="audioLiveDb" class="pill pill-neutral pill-sm">-- dBFS</span>
+          </div>
+          <div id="audioFilterHint" class="hint-text">260 Hz–3.3 kHz voice bandpass + adaptive noise gate active.</div>
+        </div>
+
         <div class="page-footer-spacer"></div>
       </section>
 
       <!-- PAGE: ACTIVITY -->
       <section id="tab-activity" class="page">
-        <div id="sosRecCard" class="card hidden">
+        <div id="sosRecCard" class="card">
           <div class="card-header-row">
-            <div class="card-label">Temporary Event Audio Clips</div>
-            <button id="refreshSosRecBtn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+            <div class="card-label">Recorded Voice Clips (15-min TTL)</div>
+            <div style="display:flex;gap:6px;align-items:center">
+              <button id="refreshSosRecBtn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+              <button id="deleteAllSosRecBtn" class="btn btn-danger btn-sm hidden" type="button">Delete All</button>
+            </div>
           </div>
           <div id="sosRecordingsList" class="sos-rec-list"></div>
         </div>
