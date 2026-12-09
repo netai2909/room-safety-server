@@ -221,7 +221,8 @@ async function createApp(overrides = {}) {
     if (!cfg.wsRelayUrl || typeof (overrides.fetchFn || globalThis.fetch) !== 'function') return null;
     const fetchImpl = overrides.fetchFn || globalThis.fetch;
     const token = signWsToken(req.user, cfg.sessionSecret);
-    const targetUrl = `${cfg.wsRelayUrl}${req.originalUrl}`;
+    const relayOrigin = cfg.wsRelayUrl.replace(/^ws(s?):\/\//i, 'http$1://').replace(/\/+$/, '');
+    const targetUrl = `${relayOrigin}${req.originalUrl}`;
     const res = await fetchImpl(targetUrl, {
       method: req.method,
       headers: {
