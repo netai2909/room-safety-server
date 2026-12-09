@@ -27,8 +27,9 @@
       writeIdx: 0,
       readPos: 0,
       playingReady: false,
-      noiseFloor: 0.004,
-      gateEnv: 0.02,
+      noiseFloor: 0.006,
+      gateEnv: 0.35,
+      holdBlocks: 0,
       lastSample: 0,
       rafId: null
     },
@@ -977,16 +978,18 @@
       postLp.connect(a.gainNode);
       a.postLp = postLp;
 
-      // In-processor 24 dB/oct bandpass (260 Hz - 3.3 kHz) runs BEFORE the adaptive noise gate
+      // In-processor 24 dB/oct voice bandpass (220 Hz - 3.4 kHz)
       const fs = a.ctx.sampleRate;
-      const hp1 = makeBiquad('highpass', 260, fs);
-      const hp2 = makeBiquad('highpass', 260, fs);
-      const lp1 = makeBiquad('lowpass', 3300, fs);
-      const lp2 = makeBiquad('lowpass', 3300, fs);
+      const hp1 = makeBiquad('highpass', 220, fs);
+      const hp2 = makeBiquad('highpass', 220, fs);
+      const lp1 = makeBiquad('lowpass', 3400, fs);
+      const lp2 = makeBiquad('lowpass', 3400, fs);
 
-      // Continuous gapless ring-buffer audio processor (works on HTTP LAN & localhost)
+      // Continuous gapless ring-buffer audio processor sized for internet WS jitter
       const proc = a.ctx.createScriptProcessor(1024, 0, 1);
       const mask = a.ring.length - 1;
+      const PREBUF_SAMPLES = 4800; // 300 ms initial jitter margin
+      const MAX_LAG_SAMPLES = 14400; // 900 ms upper cap
       proc.onaudioprocess = (ev) => {
         const out = ev.outputBuffer.getChannelData(0);
         if (!a.wantListen) {
@@ -995,20 +998,22 @@
         }
         const avail = a.writeIdx - a.readPos;
         if (!a.playingReady) {
-          if (avail < 1280) {
+          if (avail < PREBUF_SAMPLES) {
             out.fill(0);
             return;
           }
           a.playingReady = true;
         }
-        if (avail > 5600) {
-          a.readPos = a.writeIdx - 1280;
+        let trimmed = false;
+        if (avail > MAX_LAG_SAMPLES) {
+          a.readPos = a.writeIdx - PREBUF_SAMPLES;
+          trimmed = true;
         }
         const step = 16000 / a.ctx.sampleRate;
         if ((a.writeIdx - a.readPos) < out.length * step + 2) {
           a.playingReady = false;
           for (let i = 0; i < out.length; i++) {
-            a.lastSample *= 0.92;
+            a.lastSample *= 0.88;
             out[i] = a.lastSample;
           }
           return;
@@ -1027,6 +1032,10 @@
             s = stepBiquad(lp1, s);
             s = stepBiquad(lp2, s);
           }
+          if (trimmed && i < 64) {
+            const blend = i / 64;
+            s = a.lastSample * (1 - blend) + s * blend;
+          }
           out[i] = s;
           sumSq += s * s;
           a.readPos += step;
@@ -1034,14 +1043,16 @@
 
         if (a.filterEnabled) {
           const rms = Math.sqrt(sumSq / out.length);
-          if (rms < a.noiseFloor) a.noiseFloor = 0.86 * a.noiseFloor + 0.14 * rms;
-          else a.noiseFloor = 0.997 * a.noiseFloor + 0.003 * rms;
-          a.noiseFloor = Math.min(0.03, Math.max(0.0015, a.noiseFloor));
+          if (rms < a.noiseFloor) a.noiseFloor = 0.85 * a.noiseFloor + 0.15 * rms;
+          else a.noiseFloor = 0.995 * a.noiseFloor + 0.005 * rms;
+          a.noiseFloor = Math.min(0.12, Math.max(0.0015, a.noiseFloor));
 
-          const gateThresh = Math.max(0.009, a.noiseFloor * 2.3);
-          const targetGate = (rms >= gateThresh) ? 1.0 : 0.02;
+          const gateThresh = Math.max(0.008, a.noiseFloor * 1.75);
+          if (rms >= gateThresh) a.holdBlocks = 4;
+          else if (a.holdBlocks > 0) a.holdBlocks--;
+          const targetGate = (a.holdBlocks > 0) ? 1.0 : 0.32;
           for (let i = 0; i < out.length; i++) {
-            const coef = (targetGate > a.gateEnv) ? 0.02 : 0.003;
+            const coef = (targetGate > a.gateEnv) ? 0.015 : 0.0015;
             a.gateEnv += coef * (targetGate - a.gateEnv);
             out[i] *= a.gateEnv;
           }

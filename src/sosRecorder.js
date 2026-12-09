@@ -46,10 +46,10 @@ function denoisePcm16(rawChunks, sampleRate = 16000) {
   const totalSamples = Math.floor(totalBytes / 2);
   if (totalSamples <= 0) return new Int16Array(0);
 
-  const hp1 = makeBiquad('highpass', 260, sampleRate);
-  const hp2 = makeBiquad('highpass', 260, sampleRate);
-  const lp1 = makeBiquad('lowpass', 3300, sampleRate);
-  const lp2 = makeBiquad('lowpass', 3300, sampleRate);
+  const hp1 = makeBiquad('highpass', 220, sampleRate);
+  const hp2 = makeBiquad('highpass', 220, sampleRate);
+  const lp1 = makeBiquad('lowpass', 3400, sampleRate);
+  const lp2 = makeBiquad('lowpass', 3400, sampleRate);
 
   const floatBuf = new Float32Array(totalSamples);
   let writePos = 0;
@@ -66,10 +66,12 @@ function denoisePcm16(rawChunks, sampleRate = 16000) {
     }
   }
 
-  // Adaptive RMS noise gate in 1024-sample (~64 ms) blocks
+  // Smooth voice soft-expander with hold + gentle peak normalization (avoids syllable chopping)
   const blockSize = 1024;
-  let noiseFloor = 0.004;
-  let gateEnv = 0.02;
+  let noiseFloor = 0.006;
+  let gateEnv = 0.35;
+  let holdBlocks = 0;
+  let peak = 0;
   const out = new Int16Array(totalSamples);
 
   for (let start = 0; start < totalSamples; start += blockSize) {
@@ -80,19 +82,29 @@ function denoisePcm16(rawChunks, sampleRate = 16000) {
       sumSq += v * v;
     }
     const rms = Math.sqrt(sumSq / Math.max(1, end - start));
-    if (rms < noiseFloor) noiseFloor = 0.86 * noiseFloor + 0.14 * rms;
-    else noiseFloor = 0.997 * noiseFloor + 0.003 * rms;
-    noiseFloor = Math.min(0.03, Math.max(0.0015, noiseFloor));
+    if (rms < noiseFloor) noiseFloor = 0.85 * noiseFloor + 0.15 * rms;
+    else noiseFloor = 0.995 * noiseFloor + 0.005 * rms;
+    noiseFloor = Math.min(0.12, Math.max(0.0015, noiseFloor));
 
-    const gateThresh = Math.max(0.009, noiseFloor * 2.3);
-    const targetGate = rms >= gateThresh ? 1.0 : 0.02;
+    const gateThresh = Math.max(0.008, noiseFloor * 1.75);
+    if (rms >= gateThresh) holdBlocks = 4;
+    else if (holdBlocks > 0) holdBlocks--;
+    const targetGate = holdBlocks > 0 ? 1.0 : 0.32;
 
     for (let i = start; i < end; i++) {
-      const coef = targetGate > gateEnv ? 0.02 : 0.003;
+      const coef = targetGate > gateEnv ? 0.015 : 0.0015;
       gateEnv += coef * (targetGate - gateEnv);
-      const gated = Math.max(-0.98, Math.min(0.98, floatBuf[i] * gateEnv));
-      out[i] = Math.round(gated * 32767);
+      const val = floatBuf[i] * gateEnv;
+      floatBuf[i] = val;
+      const absV = Math.abs(val);
+      if (absV > peak) peak = absV;
     }
+  }
+
+  const normGain = peak > 0.04 ? Math.min(2.8, 0.72 / peak) : 1.0;
+  for (let i = 0; i < totalSamples; i++) {
+    const scaled = Math.max(-0.98, Math.min(0.98, floatBuf[i] * normGain));
+    out[i] = Math.round(scaled * 32767);
   }
 
   return out;
