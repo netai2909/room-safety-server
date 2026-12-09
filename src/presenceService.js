@@ -832,6 +832,7 @@ function createPresenceService(db, wsHub, sosRecorder = null) {
     const ev = await recordCaregiverEvent(deviceId, 'sos_acknowledged', `SOS acknowledged by ${actorName}`);
     const state = await db.get('SELECT * FROM device_state WHERE device_id = ?', deviceId);
     if (wsHub) {
+      wsHub.sendToDevice(deviceId, { cmd: 'ack', by: actorName });
       wsHub.broadcast('state_update', { deviceId, state });
       if (ev) wsHub.broadcast('activity_event', { deviceId, event: ev, state });
     }
@@ -847,6 +848,7 @@ function createPresenceService(db, wsHub, sosRecorder = null) {
     const ev = await recordCaregiverEvent(deviceId, 'sos_triggered', `SOS triggered from dashboard by ${actorName}`);
     const state = await db.get('SELECT * FROM device_state WHERE device_id = ?', deviceId);
     if (wsHub) {
+      wsHub.sendToDevice(deviceId, { cmd: 'sos', by: actorName });
       wsHub.broadcast('state_update', { deviceId, state });
       if (ev) wsHub.broadcast('activity_event', { deviceId, event: ev, state });
     }
@@ -870,6 +872,7 @@ function createPresenceService(db, wsHub, sosRecorder = null) {
     const ev = await recordCaregiverEvent(deviceId, evType, evNote);
     const state = await db.get('SELECT * FROM device_state WHERE device_id = ?', deviceId);
     if (wsHub) {
+      wsHub.sendToDevice(deviceId, { cmd: 'mute', minutes: mins });
       wsHub.broadcast('state_update', { deviceId, state });
       if (ev) wsHub.broadcast('activity_event', { deviceId, event: ev, state });
     }

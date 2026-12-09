@@ -39,6 +39,15 @@ async function createApp(overrides = {}) {
     });
   }
   const service = createPresenceService(db, wsHub, sosRecorder);
+  if (wsHub) {
+    wsHub.onDeviceMessage((deviceId, msg) => {
+      if (msg?.type === 'state' && msg.payload) {
+        service.ingestDeviceState(deviceId, msg.payload).catch(() => {});
+      } else if (msg?.type === 'event' && msg.payload) {
+        service.ingestDeviceEvent(deviceId, msg.payload).catch(() => {});
+      }
+    });
+  }
 
   app.disable('x-powered-by');
   app.use((req, res, next) => {

@@ -464,4 +464,26 @@ test('Patent Telemetry, Caregiver SOS Ack, Sound Mute, Device Commands, and Clip
   assert.equal(delAllRes.status, 200);
   const delAllJson = await delAllRes.json();
   assert.equal(delAllJson.deletedCount, 2);
+
+  // 7. Device sends JSON state & event over /ws/device-audio WebSocket
+  const wsBase = srv.baseUrl.replace('http://', 'ws://');
+  const devWs = new WebSocket(`${wsBase}/ws/device-audio`, {
+    headers: { 'X-Device-Id': 'esp32-room-01', Authorization: 'Bearer test-device-secret-xyz' }
+  });
+  await new Promise((r) => devWs.once('open', r));
+  devWs.send(JSON.stringify({
+    type: 'state',
+    payload: { presence_state: 'PRESENT', current_zone: 'sofa', current_zone_name: 'Sofa', distance_cm: 210, distance_valid: true }
+  }));
+  devWs.send(JSON.stringify({
+    type: 'event',
+    payload: { seq: 505, event_type: 'person_entered', presence_state: 'PRESENT', current_zone: 'sofa', distance_cm: 210, distance_valid: true }
+  }));
+  await new Promise((r) => setTimeout(r, 80));
+  devWs.close();
+
+  const ovRes = await fetch(`${srv.baseUrl}/api/dashboard/overview`, { headers: userHeaders });
+  const ov = await ovRes.json();
+  assert.equal(ov.state.current_zone, 'sofa');
+  assert.equal(ov.state.last_distance_cm, 210);
 });
