@@ -158,6 +158,7 @@ function createSosRecorder({ db, wsHub, cfg, fetchFn = globalThis.fetch, getTele
     const liveTg = typeof getTelegramConfig === 'function' ? getTelegramConfig(deviceId) : null;
     const botToken = cfg.telegramBotToken || liveTg?.botToken || '';
     const chatId = cfg.telegramChatId || liveTg?.chatId || '';
+    const chatId2 = (liveTg?.chatId2 && liveTg.chatId2 !== chatId) ? liveTg.chatId2 : '';
     if (!botToken || !chatId) {
       return { sent: false, error: 'Telegram bot token or chat ID not configured' };
     }
@@ -165,16 +166,23 @@ function createSosRecorder({ db, wsHub, cfg, fetchFn = globalThis.fetch, getTele
       return { sent: false, error: 'Fetch API unavailable' };
     }
 
-    const form = new FormData();
     const stamp = startedAt.replace(/[:.]/g, '-');
     const filename = `sos_${deviceId}_${stamp}.wav`;
-    form.append('chat_id', chatId);
-    form.append('title', `SOS Audio (${durationSec}s, Noise-Filtered)`);
-    form.append('caption', `🚨 SOS Audio Recording (${durationSec}s, noise-filtered)\nDevice: ${deviceId}\nTime: ${startedAt}`);
-    form.append('audio', new Blob([wavBuffer], { type: 'audio/wav' }), filename);
-
     const url = `https://api.telegram.org/bot${botToken}/sendAudio`;
-    const res = await fetchFn(url, { method: 'POST', body: form });
+
+    const buildForm = (targetChat) => {
+      const form = new FormData();
+      form.append('chat_id', targetChat);
+      form.append('title', `SOS Audio (${durationSec}s, Noise-Filtered)`);
+      form.append('caption', `🚨 SOS Audio Recording (${durationSec}s, noise-filtered)\nDevice: ${deviceId}\nTime: ${startedAt}`);
+      form.append('audio', new Blob([wavBuffer], { type: 'audio/wav' }), filename);
+      return form;
+    };
+
+    const res = await fetchFn(url, { method: 'POST', body: buildForm(chatId) });
+    if (chatId2) {
+      fetchFn(url, { method: 'POST', body: buildForm(chatId2) }).catch(() => {});
+    }
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       return { sent: false, error: `Telegram HTTP ${res.status}: ${text.slice(0, 180)}` };
